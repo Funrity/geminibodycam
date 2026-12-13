@@ -411,6 +411,7 @@ class BodycamRenderer(
             enemyFlashPos[2] = ez
             val dist = sqrt((playerX - ex) * (playerX - ex) + (playerZ - ez) * (playerZ - ez))
             soundEngine.playEnemyShot(dist)
+            if (hitPlayer) soundEngine.playPlayerHurt() else soundEngine.playBulletWhiz()
 
             val spreadX = (Random.nextFloat() - 0.5f) * 0.9f
             val spreadY = (Random.nextFloat() - 0.5f) * 0.6f
@@ -468,11 +469,12 @@ class BodycamRenderer(
         }
 
         val enemyHit = enemySystem.raycastEnemies(originX, originY, originZ, dirX, dirY, dirZ, hitDist)
+        if (enemyHit == null && hitDist < maxRange) soundEngine.playWallImpact(hitDist)
         if (enemyHit != null) {
             val (idx, headshot, dist) = enemyHit
             hitDist = dist
             hitMarkerAlpha = 1.0f
-            soundEngine.playHitConfirm()
+            soundEngine.playHitConfirm(headshot)
             val killed = enemySystem.applyDamage(idx, headshot)
             if (killed) kills++
         }
@@ -603,16 +605,46 @@ class BodycamRenderer(
                 Matrix.rotateM(modelMatrix, 0, -90f * e.fallProgress, 1f, 0f, 0f)
                 Matrix.translateM(modelMatrix, 0, 0f, -0.14f * e.fallProgress, 0f)
             }
-            setModelUniforms(modelMatrix)
+            val bodyMat = modelMatrix.copyOf()
+            setModelUniforms(bodyMat)
 
-            val hitTint = if (e.hitFlashTimer > 0f) 1.55f else 1.0f
-            bindMaterial(matEnemy, tintR = hitTint, tintG = 1.0f, tintB = 1.0f, metallic = 0.10f, normalStr = 1.1f)
-            enemyMeshes.bodyMesh.draw()
+            val hit = if (e.hitFlashTimer > 0f) 1.55f else 1.0f
+            // форма
+            bindMaterial(matEnemy, tintR = 2.5f * hit, tintG = 2.6f, tintB = 2.0f, metallic = 0.04f, normalStr = 1.2f)
+            enemyMeshes.clothMesh.draw()
+            // разгрузка, каска, перчатки
+            bindMaterial(matEnemy, tintR = 1.25f * hit, tintG = 1.28f, tintB = 1.2f, metallic = 0.10f, normalStr = 1.3f)
+            enemyMeshes.gearMesh.draw()
+            // винтовка
+            bindMaterial(matWeapon, tintR = 1.0f * hit, tintG = 1.0f, tintB = 1.0f, metallic = 0.72f, normalStr = 1.0f)
+            enemyMeshes.rifleMetalMesh.draw()
+            bindMaterial(matWeapon, tintR = 0.30f * hit, tintG = 0.30f, tintB = 0.30f, metallic = 0.10f, normalStr = 1.3f)
+            enemyMeshes.riflePolyMesh.draw()
+
+            // ноги с шагом
+            val swing = if (e.alive) sin(e.walkPhase) * 34f * e.walkAmount else 0f
+            for (side in 0 until 2) {
+                val sgn = if (side == 0) 1f else -1f
+                System.arraycopy(bodyMat, 0, modelMatrix, 0, 16)
+                Matrix.translateM(modelMatrix, 0, 0.10f * sgn, 0.92f, 0f)
+                Matrix.rotateM(modelMatrix, 0, swing * sgn, 1f, 0f, 0f)
+                setModelUniforms(modelMatrix)
+                bindMaterial(matEnemy, tintR = 2.2f * hit, tintG = 2.3f, tintB = 1.8f, metallic = 0.04f, normalStr = 1.2f)
+                enemyMeshes.legClothMesh.draw()
+                bindMaterial(matEnemy, tintR = 1.0f * hit, tintG = 1.0f, tintB = 1.0f, metallic = 0.12f, normalStr = 1.3f)
+                enemyMeshes.legGearMesh.draw()
+            }
+            setModelUniforms(bodyMat)
 
             if (e.alive) {
                 GLES30.glUniform1f(uLoc(sceneProgram, "uEmissive"), 1.35f)
                 GLES30.glUniform3f(uLoc(sceneProgram, "uTint"), 0.25f, 0.82f, 0.52f)
                 enemyMeshes.visorMesh.draw()
+                if (e.muzzleFlashTimer > 0f) {
+                    GLES30.glUniform1f(uLoc(sceneProgram, "uEmissive"), 5.0f)
+                    GLES30.glUniform3f(uLoc(sceneProgram, "uTint"), 1.0f, 0.72f, 0.32f)
+                    enemyMeshes.flashMesh.draw()
+                }
                 GLES30.glUniform1f(uLoc(sceneProgram, "uEmissive"), 0.0f)
             }
         }
@@ -643,6 +675,41 @@ class BodycamRenderer(
 
             bindMaterial(matWeapon, tintR = 1.0f, tintG = 1.0f, tintB = 1.0f, metallic = 0.72f, normalStr = 1.0f)
             weaponMeshes.bodyMesh.draw()
+
+            bindMaterial(matWeapon, tintR = 0.30f, tintG = 0.30f, tintB = 0.30f, metallic = 0.10f, normalStr = 1.4f)
+            weaponMeshes.polymerMesh.draw()
+
+            // магазин: выброс и вставка нового во время перезарядки
+            val rp = if (reloadTimer > 0f) 1f - reloadTimer / 1.55f else 0f
+            val magDrop = when {
+                rp <= 0f -> 0f
+                rp < 0.16f -> 0f
+                rp < 0.30f -> smoothStep((rp - 0.16f) / 0.14f)
+                rp < 0.55f -> 1f
+                rp < 0.65f -> 1f - smoothStep((rp - 0.55f) / 0.10f)
+                else -> 0f
+            }
+            val magHidden = rp in 0.30f..0.55f
+            if (!magHidden) {
+                Matrix.translateM(modelMatrix, 0, 0f, -0.30f * magDrop, 0.02f * magDrop)
+                setModelUniforms(modelMatrix)
+                bindMaterial(matWeapon, tintR = 0.34f, tintG = 0.34f, tintB = 0.34f, metallic = 0.12f, normalStr = 1.4f)
+                weaponMeshes.magMesh.draw()
+                Matrix.translateM(modelMatrix, 0, 0f, 0.30f * magDrop, -0.02f * magDrop)
+                setModelUniforms(modelMatrix)
+            }
+
+            bindMaterial(matEnemy, tintR = 2.2f, tintG = 2.3f, tintB = 1.8f, metallic = 0.04f, normalStr = 1.2f)
+            weaponMeshes.sleeveMesh.draw()
+            bindMaterial(matEnemy, tintR = 0.9f, tintG = 0.9f, tintB = 0.9f, metallic = 0.08f, normalStr = 1.4f)
+            weaponMeshes.gloveMesh.draw()
+
+            if (flashlightOn) {
+                GLES30.glUniform1f(uLoc(sceneProgram, "uEmissive"), 3.0f)
+                GLES30.glUniform3f(uLoc(sceneProgram, "uTint"), 1.0f, 0.96f, 0.82f)
+                weaponMeshes.lensMesh.draw()
+                GLES30.glUniform1f(uLoc(sceneProgram, "uEmissive"), 0.0f)
+            }
 
             GLES30.glUniform1f(uLoc(sceneProgram, "uEmissive"), 3.2f)
             GLES30.glUniform3f(uLoc(sceneProgram, "uTint"), 1.0f, 0.14f, 0.10f)
@@ -733,6 +800,11 @@ class BodycamRenderer(
         GLES30.glBindVertexArray(quadVao)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
         GLES30.glBindVertexArray(0)
+    }
+
+    private fun smoothStep(t: Float): Float {
+        val c = t.coerceIn(0f, 1f)
+        return c * c * (3f - 2f * c)
     }
 
     private fun bindMaterial(

@@ -96,6 +96,7 @@ class MeshBuffer(
 }
 
 class MeshAccumulator {
+    internal var transform: MeshTransform? = null
     private var arr = FloatArray(4096)
     private var size = 0
 
@@ -107,7 +108,7 @@ class MeshAccumulator {
         }
     }
 
-    private fun pushVert(
+    internal fun pushVert(
         px: Float, py: Float, pz: Float,
         nx: Float, ny: Float, nz: Float,
         u: Float, v: Float,

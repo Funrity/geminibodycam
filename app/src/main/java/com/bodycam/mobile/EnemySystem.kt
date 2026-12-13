@@ -18,12 +18,20 @@ data class EnemyActor(
     var strafeDir: Float = 1f,
     var strafeTimer: Float = 2.0f,
     var muzzleFlashTimer: Float = 0f,
-    var hitFlashTimer: Float = 0f
+    var hitFlashTimer: Float = 0f,
+    var walkPhase: Float = 0f,
+    var walkAmount: Float = 0f
 )
 
 data class EnemyMeshes(
-    val bodyMesh: MeshBuffer,
-    val visorMesh: MeshBuffer
+    val clothMesh: MeshBuffer,     // форма: торс, руки
+    val gearMesh: MeshBuffer,      // разгрузка, каска, перчатки, балаклава
+    val legClothMesh: MeshBuffer,  // штаны (анимируются, начало координат в бедре)
+    val legGearMesh: MeshBuffer,   // наколенники и ботинки
+    val rifleMetalMesh: MeshBuffer,
+    val riflePolyMesh: MeshBuffer,
+    val visorMesh: MeshBuffer,
+    val flashMesh: MeshBuffer
 )
 
 class EnemySystem {
@@ -33,20 +41,109 @@ class EnemySystem {
         private set
 
     fun buildEnemyMeshes(): EnemyMeshes {
-        val acc = MeshAccumulator()
+        val cloth = MeshAccumulator()
+        val gear = MeshAccumulator()
+        val legCloth = MeshAccumulator()
+        val legGear = MeshAccumulator()
+        val rifleMetal = MeshAccumulator()
+        val riflePoly = MeshAccumulator()
         val visor = MeshAccumulator()
+        val flash = MeshAccumulator()
 
-        acc.addBox(-0.20f, 0.00f, -0.10f, -0.04f, 0.86f, 0.10f, 2.5f)
-        acc.addBox(0.04f, 0.00f, -0.10f, 0.20f, 0.86f, 0.10f, 2.5f)
-        acc.addBox(-0.24f, 0.86f, -0.15f, 0.24f, 1.48f, 0.15f, 2.5f)
-        acc.addBox(-0.34f, 1.08f, -0.08f, -0.22f, 1.44f, 0.36f, 2.5f)
-        acc.addBox(0.22f, 1.08f, -0.08f, 0.34f, 1.44f, 0.36f, 2.5f)
-        acc.addBox(-0.04f, 1.18f, 0.16f, 0.04f, 1.28f, 0.72f, 3.0f)
-        acc.addBox(-0.13f, 1.50f, -0.13f, 0.13f, 1.78f, 0.13f, 2.5f)
+        // ---------- торс ----------
+        cloth.addEllipsoid(0f, 0.98f, 0f, 0.175f, 0.10f, 0.115f, 14, 8, 2.5f)
+        cloth.addEllipsoid(0f, 1.20f, 0f, 0.185f, 0.20f, 0.115f, 16, 9, 2.5f)
+        cloth.addEllipsoid(0f, 1.34f, 0f, 0.200f, 0.14f, 0.120f, 16, 9, 2.5f)
+        cloth.addCylinder(0f, 1.46f, 0f, 0f, 1.58f, 0f, 0.054f, 0.050f, 12, 2.5f)
+        cloth.addEllipsoid(0.225f, 1.40f, 0f, 0.072f, 0.072f, 0.072f, 10, 7, 2.5f)
+        cloth.addEllipsoid(-0.225f, 1.40f, 0f, 0.072f, 0.072f, 0.072f, 10, 7, 2.5f)
 
-        visor.addBox(-0.09f, 1.60f, 0.13f, 0.09f, 1.66f, 0.15f, 1.0f)
+        // ---------- руки: правая на рукояти, левая на цевье ----------
+        // (плечо, локоть, запястье)
+        addArm(cloth, gear, 0.225f, 1.40f, 0.0f, 0.270f, 1.13f, 0.0f, 0.100f, 1.225f, 0.115f)
+        addArm(cloth, gear, -0.225f, 1.40f, 0.0f, -0.190f, 1.15f, 0.190f, 0.040f, 1.255f, 0.370f)
+        // кисти в перчатках
+        gear.addEllipsoid(0.088f, 1.208f, 0.125f, 0.040f, 0.048f, 0.040f, 10, 7, 3f)
+        gear.addEllipsoid(0.070f, 1.255f, 0.398f, 0.046f, 0.040f, 0.056f, 10, 7, 3f)
+        for (k in 0 until 4) {
+            val z = 0.350f + k * 0.026f
+            gear.addCylinder(0.020f, 1.240f, z, 0.075f, 1.222f, z, 0.0095f, 0.0090f, 8, 3f)
+            gear.addCylinder(0.075f, 1.222f, z, 0.105f, 1.262f, z, 0.0090f, 0.0085f, 8, 3f)
+        }
 
-        return EnemyMeshes(acc.build(), visor.build())
+        // ---------- голова, каска, очки ----------
+        gear.addEllipsoid(0f, 1.665f, 0.010f, 0.088f, 0.108f, 0.100f, 14, 9, 3f)
+        gear.addEllipsoid(0f, 1.722f, -0.005f, 0.124f, 0.090f, 0.142f, 16, 9, 2.5f)
+        gear.addSolidBox(-0.032f, 1.746f, 0.128f, 0.032f, 1.802f, 0.178f, 3f)
+        gear.addSolidBox(0.118f, 1.700f, -0.035f, 0.136f, 1.740f, 0.070f, 3f)
+        gear.addSolidBox(-0.136f, 1.700f, -0.035f, -0.118f, 1.740f, 0.070f, 3f)
+        gear.addSolidBox(-0.088f, 1.654f, 0.086f, 0.088f, 1.702f, 0.120f, 3f)
+        gear.addCylinder(0f, 1.560f, -0.010f, 0f, 1.600f, 0.0f, 0.062f, 0.060f, 12, 2.5f)
+
+        visor.addCylinder(-0.040f, 1.678f, 0.119f, -0.040f, 1.678f, 0.134f, 0.024f, 0.022f, 12, 1f)
+        visor.addCylinder(0.040f, 1.678f, 0.119f, 0.040f, 1.678f, 0.134f, 0.024f, 0.022f, 12, 1f)
+
+        // ---------- плитоноска, подсумки, рюкзак, рация ----------
+        gear.addPrism(0f, 1.33f, 0.112f, 0f, 1.33f, 0.152f, 0.300f, 0.270f, 0.290f, 0.255f, 0f, 1f, 0f, 3f)
+        gear.addPrism(0f, 1.33f, -0.112f, 0f, 1.33f, -0.152f, 0.300f, 0.270f, 0.290f, 0.255f, 0f, 1f, 0f, 3f)
+        gear.addSolidBox(-0.212f, 1.035f, -0.138f, 0.212f, 1.165f, 0.138f, 3f)
+        for (sx in floatArrayOf(-1f, 1f)) {
+            gear.addPrism(sx * 0.120f, 1.488f, 0.100f, sx * 0.120f, 1.488f, -0.100f, 0.062f, 0.024f, 0.062f, 0.024f, 0f, 1f, 0f, 3f)
+        }
+        for (px in floatArrayOf(-0.100f, 0f, 0.100f)) {
+            gear.addSolidBox(px - 0.042f, 1.060f, 0.118f, px + 0.042f, 1.190f, 0.172f, 3f)
+            gear.addSolidBox(px - 0.036f, 1.172f, 0.168f, px + 0.036f, 1.192f, 0.178f, 3f)
+        }
+        gear.addSolidBox(-0.150f, 1.150f, -0.270f, 0.150f, 1.440f, -0.142f, 3f)
+        gear.addCylinder(-0.150f, 1.105f, -0.215f, 0.150f, 1.105f, -0.215f, 0.052f, 0.052f, 12, 3f)
+        gear.addSolidBox(-0.190f, 1.380f, -0.100f, -0.130f, 1.470f, -0.040f, 3f)
+        gear.addCylinder(-0.170f, 1.470f, -0.070f, -0.178f, 1.750f, -0.095f, 0.0045f, 0.0025f, 6, 1f)
+        gear.addSolidBox(-0.060f, 0.940f, 0.108f, 0.060f, 0.990f, 0.140f, 3f)
+
+        // ---------- ноги (начало координат в бедре, ниже по -Y) ----------
+        legCloth.addCylinder(0f, 0f, 0f, 0f, -0.43f, 0.02f, 0.088f, 0.068f, 12, 2.5f)
+        legCloth.addEllipsoid(0f, -0.43f, 0.02f, 0.069f, 0.069f, 0.069f, 10, 7, 2.5f)
+        legCloth.addCylinder(0f, -0.43f, 0.02f, 0f, -0.80f, 0.0f, 0.068f, 0.050f, 12, 2.5f)
+        legCloth.addSolidBox(0.062f, -0.30f, -0.045f, 0.098f, -0.16f, 0.060f, 3f)
+        legCloth.addSolidBox(-0.098f, -0.30f, -0.045f, -0.062f, -0.16f, 0.060f, 3f)
+
+        legGear.addEllipsoid(0f, -0.43f, 0.068f, 0.060f, 0.078f, 0.040f, 10, 7, 3f)
+        legGear.addCylinder(0f, -0.76f, 0f, 0f, -0.90f, 0f, 0.056f, 0.060f, 12, 3f)
+        legGear.addPrism(0f, -0.885f, -0.055f, 0f, -0.885f, 0.150f, 0.088f, 0.070f, 0.078f, 0.060f, 0f, 1f, 0f, 3f)
+        legGear.addEllipsoid(0f, -0.880f, 0.140f, 0.042f, 0.032f, 0.040f, 10, 6, 3f)
+        legGear.addSolidBox(-0.046f, -0.920f, -0.075f, 0.046f, -0.903f, 0.176f, 3f)
+
+        // ---------- винтовка (то же ружьё, что у игрока, зеркально по Z) ----------
+        val xf = MeshTransform(0.8f, 0.8f, -0.8f, 0.08f, 1.262f, 0.17f)
+        rifleMetal.setTransform(xf)
+        riflePoly.setTransform(xf)
+        flash.setTransform(xf)
+        RifleBuilder.addCarbine(rifleMetal, riflePoly, riflePoly, null, null)
+        RifleBuilder.addMuzzleFlash(flash)
+
+        return EnemyMeshes(
+            clothMesh = cloth.build(),
+            gearMesh = gear.build(),
+            legClothMesh = legCloth.build(),
+            legGearMesh = legGear.build(),
+            rifleMetalMesh = rifleMetal.build(),
+            riflePolyMesh = riflePoly.build(),
+            visorMesh = visor.build(),
+            flashMesh = flash.build()
+        )
+    }
+
+    private fun addArm(
+        sleeve: MeshAccumulator, pad: MeshAccumulator,
+        sx: Float, sy: Float, sz: Float,
+        ex: Float, ey: Float, ez: Float,
+        wx: Float, wy: Float, wz: Float
+    ) {
+        sleeve.addCylinder(sx, sy, sz, ex, ey, ez, 0.060f, 0.050f, 12, 2.5f)
+        sleeve.addEllipsoid(ex, ey, ez, 0.052f, 0.052f, 0.052f, 10, 7, 2.5f)
+        sleeve.addCylinder(ex, ey, ez, wx, wy, wz, 0.050f, 0.037f, 12, 2.5f)
+        pad.addEllipsoid(ex, ey, ez, 0.046f, 0.050f, 0.046f, 8, 6, 3f)
+        pad.addCylinder(wx, wy, wz, wx + (wx - ex) * 0.12f, wy + (wy - ey) * 0.12f, wz + (wz - ez) * 0.12f, 0.040f, 0.038f, 10, 3f)
     }
 
     fun spawnWave(wave: Int) {
@@ -175,6 +272,10 @@ class EnemySystem {
                 e.alertTimer -= dt
             }
 
+            if (e.alertTimer <= 0f) {
+                e.walkAmount = maxOf(0f, e.walkAmount - dt * 6f)
+            }
+
             if (e.alertTimer > 0f) {
                 val targetYaw = atan2(toPx, toPz)
                 var diff = targetYaw - e.yaw
@@ -196,6 +297,9 @@ class EnemySystem {
                 val nextZ = e.z + mz * dt
                 if (!collidesPoint(nextX, e.z, 0.42f, colliders)) e.x = nextX
                 if (!collidesPoint(e.x, nextZ, 0.42f, colliders)) e.z = nextZ
+
+                e.walkAmount = minOf(1f, e.walkAmount + dt * 6f)
+                e.walkPhase += dt * moveSpeed * 3.4f
 
                 if (hasLOS) {
                     e.fireCooldown -= dt

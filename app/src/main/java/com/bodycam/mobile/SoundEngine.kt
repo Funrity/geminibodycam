@@ -3,43 +3,100 @@ package com.bodycam.mobile
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import kotlin.math.abs
+import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.tanh
 import kotlin.random.Random
 
+/**
+ * Программный микшер на AudioTrack. Все звуки синтезируются в [GunSynth] в фоне при старте,
+ * пока клипы не готовы, воспроизведение молча пропускается.
+ */
 class SoundEngine {
 
-    private val sampleRate = 22050
+    private val sampleRate = GunSynth.SR
     private var audioTrack: AudioTrack? = null
     @Volatile private var running = false
     private var audioThread: Thread? = null
 
-    private data class ActiveVoice(
+    private class ActiveVoice(
         val clip: FloatArray,
-        var pos: Int = 0,
-        val gain: Float = 1.0f
+        var pos: Int,          // отрицательное значение = задержка до старта (скорость звука)
+        val gain: Float
     )
 
-    private val voicesLock = Any()
-    private val voices = ArrayList<ActiveVoice>(12)
+    private class Bank(
+        val playerShots: Array<FloatArray>,
+        val enemyShots: Array<Array<FloatArray>>, // [tier][variant]
+        val casings: Array<FloatArray>,
+        val footsteps: Array<FloatArray>,
+        val reload: FloatArray,
+        val dryClick: FloatArray,
+        val hitBody: FloatArray,
+        val hitHead: FloatArray,
+        val hurt: FloatArray,
+        val wallImpacts: Array<FloatArray>,
+        val ricochets: Array<FloatArray>,
+        val whizzes: Array<FloatArray>
+    )
 
-    private val rifleShotClip: FloatArray = synthGunshot(reverbLenSec = 0.42f, punchHz = 128f, crack = 1.0f)
-    private val enemyShotClip: FloatArray = synthGunshot(reverbLenSec = 0.35f, punchHz = 165f, crack = 0.65f)
-    private val footstepClip: FloatArray = synthFootstep()
-    private val reloadClip: FloatArray = synthReload()
-    private val hitClip: FloatArray = synthHitThud()
-    private val clickClip: FloatArray = synthDryClick()
+    @Volatile private var bank: Bank? = null
+    @Volatile private var synthStarted = false
+
+    private val voicesLock = Any()
+    private val voices = ArrayList<ActiveVoice>(32)
+    private val maxVoices = 28
+
+    // «звон в ушах» после близких выстрелов
+    @Volatile private var tinnitus = 0f
+
+    private val rnd = Random(System.nanoTime())
+    private var lastStepVariant = -1
+
+    private fun startSynthesis() {
+        if (synthStarted) return
+        synthStarted = true
+        Thread {
+            try {
+                val shots = Array(3) { GunSynth.playerShot(1000 + it * 37) }
+                val enemy = Array(3) { tier -> Array(3) { v -> GunSynth.enemyShot(2000 + v * 53, tier) } }
+                bank = Bank(
+                    playerShots = shots,
+                    enemyShots = enemy,
+                    casings = Array(3) { GunSynth.casing(300 + it) },
+                    footsteps = Array(4) { GunSynth.footstep(500 + it * 11) },
+                    reload = GunSynth.reload(),
+                    dryClick = GunSynth.dryClick(),
+                    hitBody = GunSynth.hitFlesh(false),
+                    hitHead = GunSynth.hitFlesh(true),
+                    hurt = GunSynth.playerHurt(),
+                    wallImpacts = Array(3) { GunSynth.wallImpact(700 + it * 13) },
+                    ricochets = Array(3) { GunSynth.ricochet(800 + it * 7) },
+                    whizzes = Array(3) { GunSynth.whiz(900 + it * 5) }
+                )
+            } catch (_: Throwable) {
+                synthStarted = false
+            }
+        }.apply {
+            name = "BodycamSoundSynth"
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+            start()
+        }
+    }
 
     fun start() {
         if (running) return
+        startSynthesis()
 
+        val chunkSize = 512
         val track = try {
             val minBuf = AudioTrack.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(2048)
+            ).coerceAtLeast(chunkSize * 2 * 3)
 
             AudioTrack.Builder()
                 .setAudioAttributes(
@@ -57,6 +114,7 @@ class SoundEngine {
                 )
                 .setBufferSizeInBytes(minBuf)
                 .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build()
         } catch (_: Throwable) {
             return
@@ -72,31 +130,59 @@ class SoundEngine {
         }
 
         audioThread = Thread {
-            val chunk = ShortArray(512)
+            val chunk = ShortArray(chunkSize)
+            val mix = FloatArray(chunkSize)
             var humPhase = 0.0
+            var tinPhase = 0.0
+            var roomLp = 0f
+            val dt = 1f / sampleRate
             while (running) {
-                for (i in chunk.indices) {
-                    humPhase += 2.0 * Math.PI * 50.0 / sampleRate
-                    var mix = (sin(humPhase) * 0.004 + (Random.nextFloat() - 0.5f) * 0.003).toFloat()
+                // фон помещения: гул ламп + тихий шум
+                for (i in 0 until chunkSize) {
+                    humPhase += 2.0 * PI * 50.0 / sampleRate
+                    roomLp += 0.02f * ((Random.nextFloat() - 0.5f) - roomLp)
+                    mix[i] = (sin(humPhase) * 0.004 + sin(humPhase * 2.0) * 0.0015).toFloat() +
+                        (Random.nextFloat() - 0.5f) * 0.0025f + roomLp * 0.02f
+                }
 
-                    synchronized(voicesLock) {
-                        var idx = voices.size - 1
-                        while (idx >= 0) {
-                            val v = voices[idx]
-                            if (v.pos < v.clip.size) {
-                                mix += v.clip[v.pos++] * v.gain
-                            } else {
-                                voices.removeAt(idx)
-                            }
-                            idx--
+                synchronized(voicesLock) {
+                    var idx = voices.size - 1
+                    while (idx >= 0) {
+                        val v = voices[idx]
+                        val clip = v.clip
+                        val g = v.gain
+                        val base = v.pos
+                        val from = if (base < 0) -base else 0
+                        var i = from
+                        while (i < chunkSize) {
+                            val p = base + i
+                            if (p >= clip.size) break
+                            mix[i] += clip[p] * g
+                            i++
                         }
+                        v.pos = base + chunkSize
+                        if (v.pos >= clip.size) voices.removeAt(idx)
+                        idx--
                     }
+                }
 
-                    val limited = (mix / (1.0f + abs(mix) * 0.85f)).coerceIn(-0.98f, 0.98f)
+                // звон в ушах (тихий, быстро затухает)
+                var tin = tinnitus
+                if (tin > 0.0004f) {
+                    for (i in 0 until chunkSize) {
+                        tinPhase += 2.0 * PI * 4150.0 / sampleRate
+                        mix[i] += sin(tinPhase).toFloat() * tin
+                    }
+                    tin *= exp(-chunkSize * dt / 1.4f)
+                    tinnitus = tin
+                }
+
+                for (i in 0 until chunkSize) {
+                    val limited = tanh(mix[i] * 1.05f).coerceIn(-0.98f, 0.98f)
                     chunk[i] = (limited * 32767f).toInt().toShort()
                 }
                 try {
-                    track.write(chunk, 0, chunk.size)
+                    track.write(chunk, 0, chunkSize)
                 } catch (_: Throwable) {
                     break
                 }
@@ -104,6 +190,7 @@ class SoundEngine {
         }.apply {
             name = "BodycamAudioMixer"
             isDaemon = true
+            priority = Thread.MAX_PRIORITY
             start()
         }
     }
@@ -131,92 +218,83 @@ class SoundEngine {
         stop()
     }
 
-    fun playRifleShot() = playClip(rifleShotClip, 1.0f)
+    // ------------------------------------------------------------------ события
 
+    /** Выстрел игрока + эхо склада + падающая гильза. */
+    fun playRifleShot() {
+        val b = bank ?: return
+        playClip(b.playerShots[rnd.nextInt(b.playerShots.size)], 1.0f, 0f)
+        playClip(b.casings[rnd.nextInt(b.casings.size)], 0.22f, 0.26f + rnd.nextFloat() * 0.12f)
+        tinnitus = (tinnitus + 0.0045f).coerceAtMost(0.028f)
+    }
+
+    /** Выстрел врага: приглушение и задержка по расстоянию (скорость звука 343 м/с). */
     fun playEnemyShot(distance: Float) {
-        val g = (1.0f / (1.0f + distance * 0.11f)).coerceIn(0.12f, 0.72f)
-        playClip(enemyShotClip, g)
+        val b = bank ?: return
+        val tier = when {
+            distance < 8f -> 0
+            distance < 16f -> 1
+            else -> 2
+        }
+        val gain = (1.15f / (1.0f + distance * 0.09f)).coerceIn(0.14f, 0.85f)
+        val clip = b.enemyShots[tier][rnd.nextInt(3)]
+        playClip(clip, gain, distance / 343f)
+        if (distance < 12f) {
+            playClip(b.casings[rnd.nextInt(b.casings.size)], 0.08f, distance / 343f + 0.3f + rnd.nextFloat() * 0.2f)
+        }
     }
 
-    fun playFootstep(sprinting: Boolean) = playClip(footstepClip, if (sprinting) 0.55f else 0.32f)
-    fun playReload() = playClip(reloadClip, 0.65f)
-    fun playHitConfirm() = playClip(hitClip, 0.75f)
-    fun playDryClick() = playClip(clickClip, 0.50f)
+    fun playBulletWhiz() {
+        val b = bank ?: return
+        playClip(b.whizzes[rnd.nextInt(b.whizzes.size)], 0.55f, 0.01f)
+    }
 
-    private fun playClip(clip: FloatArray, gain: Float) {
+    fun playPlayerHurt() {
+        val b = bank ?: return
+        playClip(b.hurt, 0.9f, 0f)
+        tinnitus = (tinnitus + 0.006f).coerceAtMost(0.03f)
+    }
+
+    /** Попадание пули игрока в стену на расстоянии [distance] м. */
+    fun playWallImpact(distance: Float) {
+        val b = bank ?: return
+        val delay = distance / 343f + 0.004f
+        val gain = (1.0f / (1.0f + distance * 0.06f)).coerceIn(0.2f, 0.8f)
+        playClip(b.wallImpacts[rnd.nextInt(b.wallImpacts.size)], gain, delay)
+        if (rnd.nextFloat() < 0.35f) {
+            playClip(b.ricochets[rnd.nextInt(b.ricochets.size)], gain * 0.8f, delay + 0.01f)
+        }
+    }
+
+    fun playFootstep(sprinting: Boolean) {
+        val b = bank ?: return
+        var v = rnd.nextInt(b.footsteps.size)
+        if (v == lastStepVariant) v = (v + 1) % b.footsteps.size
+        lastStepVariant = v
+        playClip(b.footsteps[v], if (sprinting) 0.55f else 0.32f, 0f)
+    }
+
+    fun playReload() {
+        val b = bank ?: return
+        playClip(b.reload, 0.75f, 0f)
+    }
+
+    fun playHitConfirm(headshot: Boolean = false) {
+        val b = bank ?: return
+        playClip(if (headshot) b.hitHead else b.hitBody, 0.8f, 0f)
+    }
+
+    fun playDryClick() {
+        val b = bank ?: return
+        playClip(b.dryClick, 0.55f, 0f)
+    }
+
+    private fun playClip(clip: FloatArray, gain: Float, delaySec: Float) {
         if (!running) return
+        val startPos = -(delaySec * sampleRate).toInt()
         synchronized(voicesLock) {
-            if (voices.size >= 10) voices.removeAt(0)
-            voices.add(ActiveVoice(clip, 0, gain))
+            if (voices.size >= maxVoices) voices.removeAt(0)
+            voices.add(ActiveVoice(clip, startPos, gain))
         }
-    }
-
-    private fun synthGunshot(reverbLenSec: Float, punchHz: Float, crack: Float): FloatArray {
-        val len = (sampleRate * reverbLenSec).toInt()
-        val out = FloatArray(len)
-        var lp = 0f
-        for (i in 0 until len) {
-            val t = i / sampleRate.toFloat()
-            val noise = Random.nextFloat() * 2f - 1f
-            val snap = noise * exp(-t * 48f) * 1.35f * crack
-            val freq = punchHz * exp(-t * 14f) + 38f
-            val boom = sin(2.0 * Math.PI * freq * t).toFloat() * exp(-t * 18f) * 0.95f
-            lp = lp * 0.78f + noise * 0.22f
-            val tail = lp * exp(-t * 7.2f) * 0.65f
-            out[i] = (snap + boom + tail).coerceIn(-1.4f, 1.4f)
-        }
-        return out
-    }
-
-    private fun synthFootstep(): FloatArray {
-        val len = (sampleRate * 0.11f).toInt()
-        val out = FloatArray(len)
-        var lp = 0f
-        for (i in 0 until len) {
-            val t = i / sampleRate.toFloat()
-            val noise = Random.nextFloat() * 2f - 1f
-            lp = lp * 0.84f + noise * 0.16f
-            val thud = sin(2.0 * Math.PI * 82.0 * t).toFloat() * exp(-t * 36f) * 0.6f
-            val grit = lp * exp(-t * 28f) * 0.7f
-            out[i] = thud + grit
-        }
-        return out
-    }
-
-    private fun synthReload(): FloatArray {
-        val len = (sampleRate * 0.55f).toInt()
-        val out = FloatArray(len)
-        for (i in 0 until len) {
-            val t = i / sampleRate.toFloat()
-            val n = Random.nextFloat() * 2f - 1f
-            val c1 = if (t < 0.08f) n * exp(-t * 55f) * 0.6f else 0f
-            val c2 = if (t > 0.30f && t < 0.44f) {
-                val dt = t - 0.30f
-                (n * 0.5f + sin(2.0 * Math.PI * 1250.0 * dt).toFloat() * 0.3f) * exp(-dt * 40f) * 0.7f
-            } else 0f
-            out[i] = c1 + c2
-        }
-        return out
-    }
-
-    private fun synthHitThud(): FloatArray {
-        val len = (sampleRate * 0.09f).toInt()
-        val out = FloatArray(len)
-        for (i in 0 until len) {
-            val t = i / sampleRate.toFloat()
-            val n = Random.nextFloat() * 2f - 1f
-            out[i] = (sin(2.0 * Math.PI * 190.0 * t).toFloat() * 0.5f + n * 0.4f) * exp(-t * 45f)
-        }
-        return out
-    }
-
-    private fun synthDryClick(): FloatArray {
-        val len = (sampleRate * 0.05f).toInt()
-        val out = FloatArray(len)
-        for (i in 0 until len) {
-            val t = i / sampleRate.toFloat()
-            out[i] = (Random.nextFloat() * 2f - 1f) * exp(-t * 110f) * 0.7f
-        }
-        return out
     }
 }
