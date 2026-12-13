@@ -41,15 +41,23 @@ enum class AiState {
     DEAD
 }
 
+/**
+ * Distinct aggressive & tactical combat roles:
+ * - RUSHER / AGGRESSIVE: pushes angles, flanks hard, engages immediately on sight, short cover pauses
+ * - TACTICAL: uses validated cover-and-peek, suppresses while moving, flanks when player hides
+ * - CAUTIOUS: holds strong cover angles, peeks cleanly for sharp bursts, falls back when wounded
+ */
 enum class AiPersonality(
     val coverPreference: Float,
-    val flankChance: Float,
+    val pushThresholdSec: Float,
     val retreatHpThreshold: Int,
-    val peekDurationScale: Float
+    val coverWaitSec: Float,
+    val peekDurationScale: Float,
+    val moveSpeedMult: Float
 ) {
-    AGGRESSIVE(coverPreference = 0.55f, flankChance = 0.65f, retreatHpThreshold = 20, peekDurationScale = 1.25f),
-    TACTICAL(coverPreference = 0.88f, flankChance = 0.35f, retreatHpThreshold = 35, peekDurationScale = 1.0f),
-    CAUTIOUS(coverPreference = 0.96f, flankChance = 0.15f, retreatHpThreshold = 50, peekDurationScale = 0.75f)
+    AGGRESSIVE(coverPreference = 0.58f, pushThresholdSec = 2.4f, retreatHpThreshold = 18, coverWaitSec = 0.75f, peekDurationScale = 1.25f, moveSpeedMult = 1.16f),
+    TACTICAL(coverPreference = 0.85f, pushThresholdSec = 4.0f, retreatHpThreshold = 30, coverWaitSec = 1.05f, peekDurationScale = 1.05f, moveSpeedMult = 1.04f),
+    CAUTIOUS(coverPreference = 0.94f, pushThresholdSec = 6.0f, retreatHpThreshold = 42, coverWaitSec = 1.35f, peekDurationScale = 0.90f, moveSpeedMult = 0.96f)
 }
 
 class CoverPoint(
@@ -99,7 +107,9 @@ class EnemyActor(
     var state: AiState = AiState.PATROL,
     var stateTimer: Float = 0f,
     var aiThinkTimer: Float = 0f,
+    var stuckTimer: Float = 0f,
     var coverIndex: Int = -1,
+    var coverSwitchCooldown: Float = 0f,
     var targetX: Float = x,
     var targetZ: Float = z,
     val homeX: Float = x,
@@ -110,12 +120,14 @@ class EnemyActor(
     var hasDirectSight: Boolean = false,
     var sightReactionTimer: Float = 0f,
     var timeSinceSeenPlayer: Float = 99f,
+    var failedPeekShots: Int = 0,
 
-    var magAmmo: Int = 24,
+    var magAmmo: Int = 26,
     var burstRemaining: Int = 0,
-    var fireCooldown: Float = 1.2f,
+    var fireCooldown: Float = 0.6f,
     var reloadTimer: Float = 0f,
     var strafeDir: Float = 1f,
+    var strafeSwapTimer: Float = 1.6f,
     var crouchBlend: Float = 0f,
     var peekLean: Float = 0f,
     var walkPhase: Float = 0f,
@@ -198,14 +210,15 @@ class EnemySystem {
             x: Float, z: Float, nx: Float, nz: Float,
             isLow: Boolean, px: Float, pz: Float, leanDir: Float
         ) {
-            if (coverPoints.size >= 240) return
-            if (collidesPoint(x, z, 0.52f, colliders)) return
+            if (coverPoints.size >= 260) return
+            if (collidesPoint(x, z, 0.50f, colliders)) return
             for (existing in coverPoints) {
                 val dx = existing.x - x; val dz = existing.z - z
-                if (dx * dx + dz * dz < 1.8f) return
+                if (dx * dx + dz * dz < 1.6f) return
             }
-            val finalPx = if (!collidesPoint(px, pz, 0.48f, colliders)) px else x
-            val finalPz = if (!collidesPoint(px, pz, 0.48f, colliders)) pz else z
+            val peekClear = !collidesPoint(px, pz, 0.46f, colliders)
+            val finalPx = if (peekClear) px else x
+            val finalPz = if (peekClear) pz else z
             coverPoints.add(CoverPoint(x, z, nx, nz, isLow, finalPx, finalPz, leanDir))
         }
 
@@ -229,8 +242,9 @@ class EnemySystem {
                     tryAddCover(c.maxX + pad, midZ, 1f, 0f, true, c.maxX + pad, midZ, 0f)
                 }
             } else {
-                val edgeOff = 0.28f
-                val peekStep = 0.85f
+                // Tall cover corners: step well clear of the edge (1.05m) so rifle barrel actually clears the wall on peek!
+                val edgeOff = 0.22f
+                val peekStep = 1.05f
                 tryAddCover(c.minX + edgeOff, c.minZ - pad, 0f, -1f, false, c.minX - peekStep, c.minZ - pad, -1f)
                 tryAddCover(c.maxX - edgeOff, c.minZ - pad, 0f, -1f, false, c.maxX + peekStep, c.minZ - pad, 1f)
                 tryAddCover(c.minX + edgeOff, c.maxZ + pad, 0f, 1f, false, c.minX - peekStep, c.maxZ + pad, 1f)
@@ -313,28 +327,29 @@ class EnemySystem {
         playerX: Float,
         playerZ: Float
     ) {
-        val personalities = AiPersonality.values()
+        // Weighted toward AGGRESSIVE & TACTICAL soldiers for intense Bodycam firefights
+        val roles = arrayOf(AiPersonality.AGGRESSIVE, AiPersonality.TACTICAL, AiPersonality.AGGRESSIVE, AiPersonality.CAUTIOUS)
         for (i in spawnPoints.indices) {
             val (rawX, rawZ) = spawnPoints[i]
             val safe = findSafeSpawn(rawX, rawZ, colliders, playerX, playerZ) ?: continue
             val (sx, sz) = safe
 
             val kit = if (i % 3 == 2) secondaryFaction else primaryFaction
-            val personality = personalities[i % personalities.size]
+            val personality = roles[i % roles.size]
 
             val actor = EnemyActor(
                 id = nextActorId++,
                 x = sx, z = sz,
-                yaw = Random.nextFloat() * 6.283f,
+                yaw = atan2(playerX - sx, playerZ - sz) + (Random.nextFloat() - 0.5f) * 1.4f,
                 faction = kit,
                 personality = personality,
                 heightScale = 0.94f + Random.nextFloat() * 0.14f,
                 buildScale = 0.92f + Random.nextFloat() * 0.16f,
                 clothVariantTint = 0.88f + Random.nextFloat() * 0.24f,
                 hp = if (kit == FactionKit.SWAT_HEAVY) 125 else 100,
-                state = if (i % 2 == 0) AiState.PATROL else AiState.IDLE,
-                stateTimer = 1.5f + Random.nextFloat() * 3.0f,
-                fireCooldown = 0.9f + Random.nextFloat() * 1.0f,
+                state = if (i % 3 == 0) AiState.IDLE else AiState.PATROL,
+                stateTimer = 1.2f + Random.nextFloat() * 2.5f,
+                fireCooldown = 0.35f + Random.nextFloat() * 0.45f,
                 strafeDir = if (i % 2 == 0) 1f else -1f
             )
             pickPatrolTarget(actor, colliders)
@@ -346,8 +361,8 @@ class EnemySystem {
     fun aliveCount(): Int = enemies.count { it.alive }
 
     /**
-     * Realistic hearing system: alerts nearby NPCs toward the approximate sound origin (±1.6m fuzz),
-     * NEVER grants direct vision or instant wallhack lock.
+     * Hearing & Squad Callout system: alerts nearby NPCs toward sound origin (±1.2m fuzz)
+     * without granting wallhack vision.
      */
     fun notifySound(sx: Float, sz: Float, radius: Float) {
         val r2 = radius * radius
@@ -356,13 +371,31 @@ class EnemySystem {
             val dx = sx - e.x; val dz = sz - e.z
             if (dx * dx + dz * dz <= r2) {
                 if (!e.hasDirectSight) {
-                    e.lastKnownX = sx + (Random.nextFloat() - 0.5f) * 3.0f
-                    e.lastKnownZ = sz + (Random.nextFloat() - 0.5f) * 3.0f
+                    e.lastKnownX = sx + (Random.nextFloat() - 0.5f) * 2.4f
+                    e.lastKnownZ = sz + (Random.nextFloat() - 0.5f) * 2.4f
                     e.hasLastKnown = true
                 }
                 if (e.state == AiState.PATROL || e.state == AiState.IDLE) {
                     e.state = AiState.ALERT
-                    e.stateTimer = 1.4f + Random.nextFloat() * 1.0f
+                    e.stateTimer = 0.65f + Random.nextFloat() * 0.55f
+                }
+            }
+        }
+    }
+
+    private fun alertNearbySquadmates(spotter: EnemyActor, px: Float, pz: Float) {
+        for (ally in enemies) {
+            if (!ally.alive || ally.id == spotter.id) continue
+            val dx = ally.x - spotter.x; val dz = ally.z - spotter.z
+            if (dx * dx + dz * dz <= 144f) { // 12m radio/shout range
+                if (!ally.hasDirectSight) {
+                    ally.lastKnownX = px + (Random.nextFloat() - 0.5f) * 2.2f
+                    ally.lastKnownZ = pz + (Random.nextFloat() - 0.5f) * 2.2f
+                    ally.hasLastKnown = true
+                    if (ally.state == AiState.PATROL || ally.state == AiState.IDLE) {
+                        ally.state = AiState.ALERT
+                        ally.stateTimer = 0.55f
+                    }
                 }
             }
         }
@@ -450,6 +483,8 @@ class EnemySystem {
         e.lastKnownX = playerX
         e.lastKnownZ = playerZ
         e.hasLastKnown = true
+        e.sightReactionTimer = max(e.sightReactionTimer, 0.25f) // Getting shot triggers instant combat adrenaline!
+        alertNearbySquadmates(e, playerX, playerZ)
 
         if (e.hp <= 0) {
             e.alive = false
@@ -467,9 +502,16 @@ class EnemySystem {
             )
             return true
         } else {
-            if (e.hp <= e.personality.retreatHpThreshold) {
+            val dist = sqrt((playerX - e.x) * (playerX - e.x) + (playerZ - e.z) * (playerZ - e.z))
+            if (dist < 6.0f) {
+                // Close range hit: immediately snap-fight back instead of running away!
+                releaseCover(e)
+                e.state = AiState.COMBAT
+                e.stateTimer = 2.6f
+                e.burstRemaining = 4
+            } else if (e.hp <= e.personality.retreatHpThreshold) {
                 e.state = AiState.RETREAT
-                e.stateTimer = 2.5f
+                e.stateTimer = 2.2f
             } else if (e.state != AiState.TAKE_COVER && e.state != AiState.RELOAD) {
                 e.state = AiState.SEEK_COVER
                 e.stateTimer = 0f
@@ -492,8 +534,24 @@ class EnemySystem {
         playerX: Float, playerY: Float, playerZ: Float,
         occluders: List<AABB>
     ): Boolean {
-        val coverCheckY = if (pt.isLowCover) 0.85f else 1.45f
+        val coverCheckY = if (pt.isLowCover) 0.88f else 1.45f
         return isSegmentBlocked(pt.x, coverCheckY, pt.z, playerX, playerY, playerZ, occluders)
+    }
+
+    /**
+     * Verifies that when the soldier pops up / steps out from this cover point,
+     * they will ACTUALLY have a clean firing lane at the player!
+     */
+    private fun canPeekShootFrom(
+        pt: CoverPoint,
+        playerX: Float, playerY: Float, playerZ: Float,
+        occluders: List<AABB>
+    ): Boolean {
+        val px = if (pt.isLowCover) pt.x else pt.peekX
+        val pz = if (pt.isLowCover) pt.z else pt.peekZ
+        val py = 1.44f
+        if (isPointInsideAny(px, py, pz, occluders)) return false
+        return !isSegmentBlocked(px, py, pz, playerX, playerY - 0.12f, playerZ, occluders)
     }
 
     private fun findBestCover(
@@ -510,19 +568,23 @@ class EnemySystem {
             if (pt.occupiedById != -1 && pt.occupiedById != e.id) continue
 
             val distToNpc = sqrt((pt.x - e.x) * (pt.x - e.x) + (pt.z - e.z) * (pt.z - e.z))
-            if (distToNpc > 16.5f) continue
+            if (distToNpc > 15.0f) continue
 
             val distToPlayer = sqrt((pt.x - playerX) * (pt.x - playerX) + (pt.z - playerZ) * (pt.z - playerZ))
-            if (distToPlayer < 3.5f || distToPlayer > 28f) continue
+            if (distToPlayer < 4.5f || distToPlayer > 26f) continue
 
             if (!isCoverSafeFrom(pt, playerX, playerY, playerZ, occluders)) continue
 
-            var score = -distToNpc * 1.4f
+            // Huge bonus if this cover also gives a valid clean peek shot!
+            val hasPeekShot = canPeekShootFrom(pt, playerX, playerY, playerZ, occluders)
+            if (!preferFarther && !hasPeekShot) continue
+
+            var score = -distToNpc * 1.45f + (if (hasPeekShot) 4.0f else 0f)
             if (preferFarther) {
-                score += distToPlayer * 1.1f
+                score += distToPlayer * 1.2f
             } else {
-                val idealDist = if (e.personality == AiPersonality.AGGRESSIVE) 8.5f else 13.0f
-                score -= abs(distToPlayer - idealDist) * 0.45f
+                val idealDist = if (e.personality == AiPersonality.AGGRESSIVE) 8.0f else 12.0f
+                score -= abs(distToPlayer - idealDist) * 0.40f
             }
             if (score > bestScore) {
                 bestScore = score
@@ -535,7 +597,7 @@ class EnemySystem {
     private fun pickPatrolTarget(e: EnemyActor, colliders: List<AABB>) {
         for (attempt in 0 until 8) {
             val ang = Random.nextFloat() * (2f * PI.toFloat())
-            val dist = 3.0f + Random.nextFloat() * 5.0f
+            val dist = 3.0f + Random.nextFloat() * 5.5f
             val tx = e.homeX + cos(ang) * dist
             val tz = e.homeZ + sin(ang) * dist
             if (!collidesPoint(tx, tz, 0.55f, colliders)) {
@@ -549,10 +611,10 @@ class EnemySystem {
     }
 
     /**
-     * Strict 3D Vision Check:
-     * - Checks from enemy's real head position (respecting crouch & peek lean)
-     * - Enforces realistic FOV cone (no 360-degree ESP!)
-     * - Tests full segment occlusion against ALL walls, pillars, doors, glass, floor slabs, stairs & roofs!
+     * Strict 3D Vision Check (zero wallhack, fast close-range awareness):
+     * - Within 4.2m with unobstructed LOS, soldier instantly notices player's presence even peripherally
+     * - Beyond 4.2m, enforces realistic forward FOV cone
+     * - Strictly occluded by EVERY wall, pillar, door, floor slab, stair & roof!
      */
     private fun canSeePlayer(
         e: EnemyActor,
@@ -567,29 +629,33 @@ class EnemySystem {
         val dy = playerY - eyeY
         val dz = playerZ - eyeZ
         val dist = sqrt(dx * dx + dy * dy + dz * dz)
-        if (dist > 28f || dist < 0.05f) return false
+        if (dist > 30f || dist < 0.05f) return false
 
-        // Realistic vision cone (narrower while patrolling, wider when alerted/searching)
-        val horizDist = sqrt(dx * dx + dz * dz).coerceAtLeast(0.01f)
-        val fwdX = sin(e.yaw); val fwdZ = cos(e.yaw)
-        val dot = (fwdX * dx + fwdZ * dz) / horizDist
-        val minDot = when (e.state) {
-            AiState.PATROL, AiState.IDLE -> 0.45f      // ~126 deg FOV
-            AiState.ALERT, AiState.SEARCH -> 0.20f     // ~156 deg FOV
-            else -> -0.10f                             // Combat awareness (still must face roughly forward)
+        // Beyond 4.2m, check forward vision cone (within 4.2m, peripheral/close proximity detects player if LOS is clear!)
+        if (dist > 4.2f) {
+            val horizDist = sqrt(dx * dx + dz * dz).coerceAtLeast(0.01f)
+            val fwdX = sin(e.yaw); val fwdZ = cos(e.yaw)
+            val dot = (fwdX * dx + fwdZ * dz) / horizDist
+            val minDot = when (e.state) {
+                AiState.PATROL, AiState.IDLE -> 0.32f      // ~142 deg FOV
+                AiState.ALERT, AiState.SEARCH -> 0.05f     // ~174 deg scanning FOV
+                else -> -0.25f                             // Active combat awareness
+            }
+            if (dot < minDot) return false
         }
-        if (dist > 3.0f && dot < minDot) return false
 
-        // If enemy head itself is clipping inside any solid block, cannot see
         if (isPointInsideAny(eyeX, eyeY, eyeZ, occluders)) return false
 
-        // Check BOTH eye-to-eye and eye-to-chest segments; BOTH blocked = completely hidden behind cover!
+        // Strict wall/floor/door occlusion check (eye-to-eye or eye-to-chest)
         val eyeClear = !isSegmentBlocked(eyeX, eyeY, eyeZ, playerX, playerY, playerZ, occluders)
         if (eyeClear) return true
-        val chestClear = !isSegmentBlocked(eyeX, eyeY, eyeZ, playerX, playerY - 0.35f, playerZ, occluders)
-        return chestClear
+        return !isSegmentBlocked(eyeX, eyeY, eyeZ, playerX, playerY - 0.35f, playerZ, occluders)
     }
 
+    /**
+     * Improved obstacle-avoiding movement steering with multi-angle wall detour
+     * so NPCs smoothly navigate around corners, crates & columns without getting stuck.
+     */
     private fun steerToward(
         e: EnemyActor,
         goalX: Float, goalZ: Float,
@@ -600,18 +666,22 @@ class EnemySystem {
         val dx = goalX - e.x
         val dz = goalZ - e.z
         val dist = sqrt(dx * dx + dz * dz)
-        if (dist < 0.15f) return 0f
+        if (dist < 0.15f) {
+            e.stuckTimer = 0f
+            return 0f
+        }
 
         var dirX = dx / dist
         var dirZ = dz / dist
 
+        // Keep squadmates nicely spaced so they never clump together
         for (other in enemies) {
             if (!other.alive || other.id == e.id) continue
             val ax = e.x - other.x; val az = e.z - other.z
             val aDistSq = ax * ax + az * az
-            if (aDistSq in 0.001f..2.25f) {
+            if (aDistSq in 0.001f..2.56f) {
                 val aDist = sqrt(aDistSq)
-                val push = (1.5f - aDist) * 0.85f
+                val push = (1.6f - aDist) * 0.90f
                 dirX += (ax / aDist) * push
                 dirZ += (az / aDist) * push
             }
@@ -621,26 +691,42 @@ class EnemySystem {
         dirX /= len; dirZ /= len
 
         val prevX = e.x; val prevZ = e.z
-        val step = min(dist, speed * dt)
+        val step = min(dist, speed * e.personality.moveSpeedMult * dt)
+
+        // Try direct movement first (axis-sliding), then detour angles (±45°, ±85°) if blocked!
         val nx = e.x + dirX * step
         val nz = e.z + dirZ * step
-
-        val movedX = !collidesPoint(nx, e.z, 0.50f, colliders)
-        val movedZ = !collidesPoint(e.x, nz, 0.50f, colliders)
+        val movedX = !collidesPoint(nx, e.z, 0.48f, colliders)
+        val movedZ = !collidesPoint(e.x, nz, 0.48f, colliders)
         if (movedX) e.x = nx
         if (movedZ) e.z = nz
 
-        if (!movedX && !movedZ) {
-            val sideX = -dirZ * e.strafeDir * step
-            val sideZ = dirX * e.strafeDir * step
-            if (!collidesPoint(e.x + sideX, e.z + sideZ, 0.50f, colliders)) {
-                e.x += sideX; e.z += sideZ
+        if (!movedX || !movedZ) {
+            val actual1 = sqrt((e.x - prevX) * (e.x - prevX) + (e.z - prevZ) * (e.z - prevZ))
+            if (actual1 < step * 0.35f) {
+                val baseAng = atan2(dirZ, dirX)
+                val s = e.strafeDir
+                val angles = floatArrayOf(s * 0.78f, -s * 0.78f, s * 1.45f, -s * 1.45f)
+                for (off in angles) {
+                    val tx = prevX + cos(baseAng + off) * step
+                    val tz = prevZ + sin(baseAng + off) * step
+                    if (!collidesPoint(tx, tz, 0.48f, colliders)) {
+                        e.x = tx; e.z = tz
+                        break
+                    }
+                }
             }
         }
 
         val actualDist = sqrt((e.x - prevX) * (e.x - prevX) + (e.z - prevZ) * (e.z - prevZ))
+        if (actualDist < step * 0.25f) {
+            e.stuckTimer += dt
+        } else {
+            e.stuckTimer = max(0f, e.stuckTimer - dt * 2f)
+        }
+
         if (faceMovement && actualDist > 0.005f) {
-            turnToward(e, atan2(e.x - prevX, e.z - prevZ), dt * 6.5f)
+            turnToward(e, atan2(e.x - prevX, e.z - prevZ), dt * 8.0f)
         }
         return actualDist / dt
     }
@@ -654,12 +740,7 @@ class EnemySystem {
 
     /**
      * Fires a physically raycasted bullet from the enemy's gun muzzle.
-     * GUARANTEES zero wall-banging:
-     * 1. Re-verifies live line-of-sight right now (zero stale cache!)
-     * 2. Verifies gun muzzle is NOT inside a wall and chest->muzzle does not cross a wall
-     * 3. Verifies muzzle->player has a clear unobstructed line of fire
-     * 4. Raycasts the actual bullet trajectory (with spread) against all occluders so tracers & hits
-     *    ALWAYS stop cleanly at walls, pillars, doors, barriers, and floors!
+     * Aggressive & lethal at close/medium range, while strictly honoring EVERY wall & occluder!
      */
     private fun tryFireBurst(
         e: EnemyActor,
@@ -670,45 +751,61 @@ class EnemySystem {
         onEnemyFired: (EnemyShotEvent) -> Unit
     ): Boolean {
         if (e.fireCooldown > 0f) return false
-        // Require human reaction time (~0.30s of continuous direct sight) before pulling trigger
-        if (e.sightReactionTimer < 0.30f) return false
+
+        val distSq = (playerX - e.x) * (playerX - e.x) + (playerZ - e.z) * (playerZ - e.z)
+        // Fast CQB reflex (0.12s when < 6m, 0.22s at medium/long range)
+        val requiredReaction = if (distSq < 36f) 0.12f else 0.22f
+        if (e.sightReactionTimer < requiredReaction) return false
 
         if (e.magAmmo <= 0) {
             e.state = AiState.RELOAD
-            e.reloadTimer = 2.15f
+            e.reloadTimer = 1.95f
             return false
         }
 
-        // 1. Live LOS check right at firing instant (never trust cached flag!)
+        // 1. Live LOS verification right at firing instant (zero stale cache!)
         if (!canSeePlayer(e, playerX, playerY, playerZ, occluders)) {
             e.hasDirectSight = false
             e.sightReactionTimer = 0f
             return false
         }
 
-        // 2. Compute exact barrel muzzle and verify barrel isn't clipped behind/into a wall!
+        // Require soldier to be roughly aiming toward the player before pulling trigger
+        val desiredYaw = atan2(playerX - e.x, playerZ - e.z)
+        var yawErr = desiredYaw - e.yaw
+        while (yawErr > PI) yawErr -= (2.0 * PI).toFloat()
+        while (yawErr < -PI) yawErr += (2.0 * PI).toFloat()
+        if (abs(yawErr) > 0.55f) return false
+
+        // 2. Compute exact barrel muzzle and verify it is NOT clipped into a wall
         val chestX = e.ragdoll.px[JointId.CHEST]
         val chestY = e.ragdoll.py[JointId.CHEST]
         val chestZ = e.ragdoll.pz[JointId.CHEST]
-        val gx = e.ragdoll.px[JointId.HAND_R] + sin(e.yaw) * 0.48f
+        val gx = e.ragdoll.px[JointId.HAND_R] + sin(e.yaw) * 0.45f
         val gy = e.ragdoll.py[JointId.HAND_R] + 0.06f
-        val gz = e.ragdoll.pz[JointId.HAND_R] + cos(e.yaw) * 0.48f
+        val gz = e.ragdoll.pz[JointId.HAND_R] + cos(e.yaw) * 0.45f
 
         if (isPointInsideAny(gx, gy, gz, occluders)) return false
         if (isSegmentBlocked(chestX, chestY, chestZ, gx, gy, gz, occluders)) return false
 
-        // 3. Verify muzzle -> player chest/eye has an unobstructed firing lane!
-        val aimY = playerY - 0.16f
-        val muzzleClear = !isSegmentBlocked(gx, gy, gz, playerX, aimY, playerZ, occluders)
-        if (!muzzleClear) {
-            // Gun barrel is blocked by cover/wall/railing — do NOT shoot through wall!
-            return false
+        // 3. Check firing lane to player chest first, then exposed head (if player is peeking over low cover)
+        val chestTargetY = playerY - 0.18f
+        val headTargetY = playerY - 0.03f
+        val aimY = when {
+            !isSegmentBlocked(gx, gy, gz, playerX, chestTargetY, playerZ, occluders) -> chestTargetY
+            !isSegmentBlocked(gx, gy, gz, playerX, headTargetY, playerZ, occluders) -> headTargetY
+            else -> return false // Strictly blocked by solid wall/cover — NEVER shoot through wall!
         }
 
-        // 4. Fire real raycasted shot!
+        // 4. Fire aggressive punchy burst!
         e.magAmmo--
         e.burstRemaining = max(0, e.burstRemaining - 1)
-        e.fireCooldown = if (e.burstRemaining > 0) (0.15f + Random.nextFloat() * 0.08f) else (0.78f + Random.nextFloat() * 0.55f)
+        val isCqb = distSq < 36f
+        e.fireCooldown = when {
+            e.burstRemaining > 0 -> (if (isCqb) 0.11f else 0.13f) + Random.nextFloat() * 0.05f
+            isCqb -> 0.38f + Random.nextFloat() * 0.25f
+            else -> 0.55f + Random.nextFloat() * 0.35f
+        }
         e.muzzleFlashTimer = 0.08f
 
         val toPx = playerX - gx
@@ -716,19 +813,20 @@ class EnemySystem {
         val toPz = playerZ - gz
         val distToPlayer = sqrt(toPx * toPx + toPy * toPy + toPz * toPz).coerceAtLeast(0.1f)
 
+        // Realistic lethal close-range accuracy scaling down smoothly with distance & movement
+        val baseAcc = if (distToPlayer < 4.5f) 0.54f else 0.40f
         val distPenalty = distToPlayer * 0.011f
-        val movePenalty = movedSpeed * 0.055f + playerSpeed * 0.028f
-        val hitChance = (0.32f - distPenalty - movePenalty).coerceIn(0.04f, 0.28f)
+        val movePenalty = movedSpeed * 0.045f + playerSpeed * 0.025f
+        val hitChance = (baseAcc - distPenalty - movePenalty).coerceIn(0.06f, 0.52f)
         var didHit = Random.nextFloat() < hitChance
 
-        // Build actual bullet trajectory (accurate if hit, realistic angular miss spread otherwise)
         var targetX = playerX
         var targetY = aimY
         var targetZ = playerZ
         if (!didHit) {
-            val spreadScale = (0.55f + distToPlayer * 0.045f).coerceAtMost(1.8f)
+            val spreadScale = (0.45f + distToPlayer * 0.040f).coerceAtMost(1.65f)
             targetX += (Random.nextFloat() - 0.5f) * 2f * spreadScale
-            targetY += (Random.nextFloat() - 0.5f) * 1.1f
+            targetY += (Random.nextFloat() - 0.5f) * 0.95f
             targetZ += (Random.nextFloat() - 0.5f) * 2f * spreadScale
         }
 
@@ -737,7 +835,6 @@ class EnemySystem {
         val ux = bdx / bLen; val uy = bdy / bLen; val uz = bdz / bLen
         val traceMaxDist = if (didHit) distToPlayer else (distToPlayer + 14f)
 
-        // Raycast bullet against EVERY wall/door/floor/barrier!
         var wallHit: AABB.RayHit? = null
         var bestWallDist = traceMaxDist
         for (c in occluders) {
@@ -748,20 +845,15 @@ class EnemySystem {
             }
         }
 
-        // Hard guarantee: if bullet hits a wall BEFORE reaching player, player takes ZERO damage!
         if (wallHit != null && wallHit.dist < distToPlayer - 0.15f) {
             didHit = false
         }
 
         val finalDist = if (didHit) distToPlayer else bestWallDist
-        val endX = gx + ux * finalDist
-        val endY = gy + uy * finalDist
-        val endZ = gz + uz * finalDist
-
         onEnemyFired(
             EnemyShotEvent(
                 startX = gx, startY = gy, startZ = gz,
-                endX = endX, endY = endY, endZ = endZ,
+                endX = gx + ux * finalDist, endY = gy + uy * finalDist, endZ = gz + uz * finalDist,
                 hitPlayer = didHit,
                 hitWall = (!didHit && wallHit != null),
                 wallNx = wallHit?.nx ?: 0f,
@@ -788,6 +880,7 @@ class EnemySystem {
             if (e.muzzleFlashTimer > 0f) e.muzzleFlashTimer = max(0f, e.muzzleFlashTimer - dt)
             if (e.hitFlinch > 0f) e.hitFlinch = max(0f, e.hitFlinch - dt * 4.5f)
             if (e.fireCooldown > 0f) e.fireCooldown = max(0f, e.fireCooldown - dt)
+            if (e.coverSwitchCooldown > 0f) e.coverSwitchCooldown = max(0f, e.coverSwitchCooldown - dt)
 
             if (!e.alive || e.state == AiState.DEAD) {
                 e.ragdoll.update(
@@ -810,11 +903,16 @@ class EnemySystem {
 
             val distToPlayer = sqrt((playerX - e.x) * (playerX - e.x) + (playerZ - e.z) * (playerZ - e.z))
 
+            // Instant think at close range (< 8m), throttled only for far NPCs (> 26m)
             e.aiThinkTimer -= dt
-            val shouldThink = e.aiThinkTimer <= 0f
+            val shouldThink = e.aiThinkTimer <= 0f || distToPlayer < 7.5f
             if (shouldThink) {
-                e.aiThinkTimer = if (distToPlayer > 26f) 0.14f else 0.05f
+                e.aiThinkTimer = if (distToPlayer > 26f) 0.14f else 0.04f
+                val prevSight = e.hasDirectSight
                 e.hasDirectSight = canSeePlayer(e, playerX, playerY, playerZ, occluders)
+                if (e.hasDirectSight && !prevSight) {
+                    alertNearbySquadmates(e, playerX, playerZ)
+                }
             }
 
             val seesPlayer = e.hasDirectSight
@@ -826,7 +924,17 @@ class EnemySystem {
                 e.sightReactionTimer = min(2.0f, e.sightReactionTimer + dt)
             } else {
                 e.timeSinceSeenPlayer += dt
-                e.sightReactionTimer = max(0f, e.sightReactionTimer - dt * 2.5f)
+                e.sightReactionTimer = max(0f, e.sightReactionTimer - dt * 1.8f)
+            }
+
+            // CLOSE-QUARTERS EMERGENCY OVERRIDE:
+            // If player rushes within 5.5m with unobstructed LOS, soldier NEVER ignores them or runs away blindly —
+            // they snap-engage immediately in aggressive CQB COMBAT!
+            if (seesPlayer && distToPlayer < 5.5f && e.state != AiState.COMBAT && e.state != AiState.RELOAD) {
+                releaseCover(e)
+                e.state = AiState.COMBAT
+                e.stateTimer = 2.6f
+                if (e.burstRemaining <= 0) e.burstRemaining = 3 + Random.nextInt(3)
             }
 
             var targetCrouch = 0f
@@ -837,36 +945,34 @@ class EnemySystem {
 
             when (e.state) {
                 AiState.PATROL -> {
-                    movedSpeed = steerToward(e, e.targetX, e.targetZ, 1.35f, dt, colliders, faceMovement = true)
+                    movedSpeed = steerToward(e, e.targetX, e.targetZ, 1.55f, dt, colliders, faceMovement = true)
                     if (seesPlayer) {
-                        e.state = AiState.SEEK_COVER
-                        e.stateTimer = 0f
-                    } else if (sqrt((e.targetX - e.x) * (e.targetX - e.x) + (e.targetZ - e.z) * (e.targetZ - e.z)) < 0.6f || e.stateTimer <= 0f) {
+                        enterEngagement(e, distToPlayer)
+                    } else if (e.stuckTimer > 0.8f || sqrt((e.targetX - e.x) * (e.targetX - e.x) + (e.targetZ - e.z) * (e.targetZ - e.z)) < 0.6f || e.stateTimer <= 0f) {
+                        e.stuckTimer = 0f
                         e.state = AiState.IDLE
-                        e.stateTimer = 2.0f + Random.nextFloat() * 2.5f
+                        e.stateTimer = 1.4f + Random.nextFloat() * 1.8f
                     }
                 }
 
                 AiState.IDLE -> {
-                    e.yaw += sin(e.stateTimer * 1.2f) * dt * 0.45f
+                    e.yaw += sin(e.stateTimer * 1.6f) * dt * 0.65f
                     if (seesPlayer) {
-                        e.state = AiState.SEEK_COVER
-                        e.stateTimer = 0f
+                        enterEngagement(e, distToPlayer)
                     } else if (e.stateTimer <= 0f) {
                         pickPatrolTarget(e, colliders)
                         e.state = AiState.PATROL
-                        e.stateTimer = 5.0f + Random.nextFloat() * 4.0f
+                        e.stateTimer = 4.5f + Random.nextFloat() * 3.5f
                     }
                 }
 
                 AiState.ALERT -> {
-                    turnToward(e, atan2(e.lastKnownX - e.x, e.lastKnownZ - e.z), dt * 6.5f)
+                    turnToward(e, atan2(e.lastKnownX - e.x, e.lastKnownZ - e.z), dt * 11.0f)
                     if (seesPlayer) {
-                        e.state = if (Random.nextFloat() < e.personality.coverPreference) AiState.SEEK_COVER else AiState.COMBAT
-                        e.stateTimer = 2.0f
+                        enterEngagement(e, distToPlayer)
                     } else if (e.stateTimer <= 0f) {
                         e.state = AiState.SEARCH
-                        e.stateTimer = 7.0f
+                        e.stateTimer = 7.5f
                     }
                 }
 
@@ -876,22 +982,34 @@ class EnemySystem {
                         if (best >= 0) {
                             e.coverIndex = best
                             coverPoints[best].occupiedById = e.id
+                            e.stuckTimer = 0f
                         } else {
                             e.state = AiState.COMBAT
-                            e.stateTimer = 2.5f
+                            e.stateTimer = 2.6f
                         }
                     }
                     if (e.coverIndex in coverPoints.indices) {
                         val cp = coverPoints[e.coverIndex]
-                        movedSpeed = steerToward(e, cp.x, cp.z, 3.05f, dt, colliders, faceMovement = true)
+                        // Run to cover while keeping weapon raised toward player & firing suppressive bursts!
+                        movedSpeed = steerToward(e, cp.x, cp.z, 3.25f, dt, colliders, faceMovement = !seesPlayer)
+                        if (seesPlayer) {
+                            turnToward(e, atan2(playerX - e.x, playerZ - e.z), dt * 12.0f)
+                            if (e.burstRemaining <= 0) e.burstRemaining = 2 + Random.nextInt(2)
+                            tryFireBurst(e, playerX, playerY, playerZ, playerSpeed, movedSpeed, occluders, onEnemyFired)
+                        }
                         val dCov = sqrt((cp.x - e.x) * (cp.x - e.x) + (cp.z - e.z) * (cp.z - e.z))
                         if (dCov < 0.55f) {
+                            e.stuckTimer = 0f
+                            e.failedPeekShots = 0
                             e.state = AiState.TAKE_COVER
-                            e.stateTimer = (1.2f + Random.nextFloat() * 1.4f) / e.personality.peekDurationScale
-                        } else if (e.stateTimer < -4.5f) {
+                            e.stateTimer = e.personality.coverWaitSec + Random.nextFloat() * 0.7f
+                        } else if (e.stuckTimer > 0.85f || e.stateTimer < -3.2f) {
+                            // Never get stuck on geometry — switch straight to aggressive combat!
                             releaseCover(e)
+                            e.stuckTimer = 0f
+                            e.coverSwitchCooldown = 2.5f
                             e.state = AiState.COMBAT
-                            e.stateTimer = 2.5f
+                            e.stateTimer = 2.8f
                         }
                     }
                 }
@@ -899,26 +1017,35 @@ class EnemySystem {
                 AiState.TAKE_COVER -> {
                     val cp = coverPoints.getOrNull(e.coverIndex)
                     if (cp == null) {
-                        e.state = AiState.SEEK_COVER
+                        e.state = AiState.COMBAT
+                        e.stateTimer = 2.0f
                     } else {
-                        targetCrouch = if (cp.isLowCover) 1.0f else 0.25f
-                        turnToward(e, atan2(e.lastKnownX - e.x, e.lastKnownZ - e.z), dt * 6.0f)
+                        targetCrouch = if (cp.isLowCover) 1.0f else 0.20f
+                        turnToward(e, atan2(e.lastKnownX - e.x, e.lastKnownZ - e.z), dt * 8.0f)
+                        // Pre-charge tactical alertness behind cover so peeking fires fast!
+                        e.sightReactionTimer = max(e.sightReactionTimer, 0.16f)
 
                         if (shouldThink && !isCoverSafeFrom(cp, playerX, playerY, playerZ, occluders)) {
                             releaseCover(e)
-                            e.state = if (e.hp <= e.personality.retreatHpThreshold) AiState.RETREAT else AiState.SEEK_COVER
-                            e.stateTimer = 0f
+                            if (e.hp <= e.personality.retreatHpThreshold) {
+                                e.state = AiState.RETREAT
+                                e.stateTimer = 2.0f
+                            } else {
+                                e.state = AiState.COMBAT
+                                e.stateTimer = 2.2f
+                            }
                         } else if (e.magAmmo <= 4) {
                             e.state = AiState.RELOAD
-                            e.reloadTimer = 2.15f
-                        } else if (e.timeSinceSeenPlayer > 8.5f) {
+                            e.reloadTimer = 1.95f
+                        } else if (e.timeSinceSeenPlayer > e.personality.pushThresholdSec) {
+                            // Player is hiding — actively push & flank their last known position!
                             releaseCover(e)
                             e.state = AiState.SEARCH
-                            e.stateTimer = 7.5f
+                            e.stateTimer = 8.0f
                         } else if (e.stateTimer <= 0f) {
                             e.state = AiState.PEEK
-                            e.burstRemaining = 2 + Random.nextInt(3)
-                            e.stateTimer = (1.35f + Random.nextFloat() * 0.95f) * e.personality.peekDurationScale
+                            e.burstRemaining = 3 + Random.nextInt(3)
+                            e.stateTimer = (1.35f + Random.nextFloat() * 0.75f) * e.personality.peekDurationScale
                         }
                     }
                 }
@@ -927,51 +1054,82 @@ class EnemySystem {
                     val cp = coverPoints.getOrNull(e.coverIndex)
                     if (cp == null) {
                         e.state = AiState.COMBAT
+                        e.stateTimer = 2.0f
                     } else {
                         if (cp.isLowCover) {
                             targetCrouch = 0.0f
                             targetLean = 0.0f
                         } else {
-                            targetCrouch = 0.15f
+                            targetCrouch = 0.10f
                             targetLean = cp.leanDir
-                            movedSpeed = steerToward(e, cp.peekX, cp.peekZ, 2.2f, dt, colliders, faceMovement = false)
+                            movedSpeed = steerToward(e, cp.peekX, cp.peekZ, 2.8f, dt, colliders, faceMovement = false)
                         }
-                        turnToward(e, atan2(e.lastKnownX - e.x, e.lastKnownZ - e.z), dt * 9.0f)
+                        turnToward(e, atan2(e.lastKnownX - e.x, e.lastKnownZ - e.z), dt * 13.0f)
 
-                        // Only fire once actually popped up / leaned out into clear view!
-                        val readyToShoot = if (cp.isLowCover) (e.crouchBlend < 0.35f) else (abs(e.peekLean) > 0.45f)
+                        val readyToShoot = if (cp.isLowCover) (e.crouchBlend < 0.40f) else (abs(e.peekLean) > 0.35f)
                         if (seesPlayer && readyToShoot) {
-                            tryFireBurst(e, playerX, playerY, playerZ, playerSpeed, movedSpeed, occluders, onEnemyFired)
+                            val fired = tryFireBurst(e, playerX, playerY, playerZ, playerSpeed, movedSpeed, occluders, onEnemyFired)
+                            if (fired) e.failedPeekShots = 0
+                        } else if (readyToShoot && !seesPlayer && e.stateTimer < 0.75f) {
+                            // Peek angle has no shot on player — abandon useless cover and flank/push!
+                            e.failedPeekShots++
+                            if (e.failedPeekShots >= 2) {
+                                releaseCover(e)
+                                e.state = AiState.SEARCH
+                                e.stateTimer = 6.5f
+                            }
                         }
+
                         if (e.magAmmo <= 0) {
                             e.state = AiState.RELOAD
-                            e.reloadTimer = 2.15f
+                            e.reloadTimer = 1.95f
                         } else if (e.stateTimer <= 0f || e.burstRemaining <= 0) {
                             e.state = AiState.TAKE_COVER
-                            e.stateTimer = 1.3f + Random.nextFloat() * 1.5f
+                            e.stateTimer = e.personality.coverWaitSec + Random.nextFloat() * 0.75f
                         }
                     }
                 }
 
                 AiState.COMBAT -> {
-                    turnToward(e, atan2(e.lastKnownX - e.x, e.lastKnownZ - e.z), dt * 8.5f)
+                    turnToward(e, atan2(e.lastKnownX - e.x, e.lastKnownZ - e.z), dt * 15.0f)
                     if (seesPlayer) {
+                        e.strafeSwapTimer -= dt
+                        if (e.strafeSwapTimer <= 0f) {
+                            e.strafeSwapTimer = 1.1f + Random.nextFloat() * 1.4f
+                            e.strafeDir = -e.strafeDir
+                        }
+
                         val toPx = playerX - e.x; val toPz = playerZ - e.z
                         val d = sqrt(toPx * toPx + toPz * toPz).coerceAtLeast(0.1f)
-                        val flankX = e.x + (-toPz / d) * e.strafeDir * 2.2f
-                        val flankZ = e.z + (toPx / d) * e.strafeDir * 2.2f
-                        movedSpeed = steerToward(e, flankX, flankZ, 1.55f, dt, colliders, faceMovement = false)
+                        val nx = toPx / d; val nz = toPz / d
+                        val sx = -nz * e.strafeDir; val sz = nx * e.strafeDir
 
-                        if (e.burstRemaining <= 0) e.burstRemaining = 2 + Random.nextInt(3)
+                        // Dynamic aggressive CQB positioning:
+                        // - Too close (< 2.5m): backpedal + strafe so rifle clears cleanly while shooting
+                        // - Mid-far (> 9m) & AGGRESSIVE: push forward at an angle to close distance!
+                        // - Ideal range: aggressive lateral strafe
+                        val radialPush = when {
+                            d < 2.6f -> -1.4f
+                            d > 8.5f && e.personality == AiPersonality.AGGRESSIVE -> 1.5f
+                            d > 14.0f -> 1.2f
+                            else -> 0.2f
+                        }
+                        val goalX = e.x + sx * 2.2f + nx * radialPush
+                        val goalZ = e.z + sz * 2.2f + nz * radialPush
+                        movedSpeed = steerToward(e, goalX, goalZ, 2.25f, dt, colliders, faceMovement = false)
+
+                        if (e.burstRemaining <= 0) e.burstRemaining = 3 + Random.nextInt(3)
                         tryFireBurst(e, playerX, playerY, playerZ, playerSpeed, movedSpeed, occluders, onEnemyFired)
 
-                        if (e.stateTimer <= 0f && Random.nextFloat() < e.personality.coverPreference) {
+                        // After firing a solid burst at medium range (> 6.5m), dip into tactical cover
+                        if (distToPlayer > 6.5f && e.stateTimer <= 0f && e.coverSwitchCooldown <= 0f && Random.nextFloat() < e.personality.coverPreference) {
                             e.state = AiState.SEEK_COVER
                             e.stateTimer = 0f
                         }
                     } else {
+                        // Lost sight -> aggressively push/flank toward last known position!
                         e.state = AiState.SEARCH
-                        e.stateTimer = 7.5f
+                        e.stateTimer = 8.0f
                     }
                 }
 
@@ -979,29 +1137,41 @@ class EnemySystem {
                     targetCrouch = 1.0f
                     val cp = coverPoints.getOrNull(e.coverIndex)
                     if (cp != null) {
-                        steerToward(e, cp.x, cp.z, 2.0f, dt, colliders, faceMovement = false)
+                        steerToward(e, cp.x, cp.z, 2.2f, dt, colliders, faceMovement = false)
+                    } else if (seesPlayer) {
+                        // Back away while reloading in open
+                        val ax = e.x - playerX; val az = e.z - playerZ
+                        val d = sqrt(ax * ax + az * az).coerceAtLeast(0.1f)
+                        movedSpeed = steerToward(e, e.x + (ax / d) * 2.5f, e.z + (az / d) * 2.5f, 1.8f, dt, colliders, faceMovement = false)
                     }
                     e.reloadTimer -= dt
-                    reloadDip = sin(((2.15f - e.reloadTimer) / 2.15f).coerceIn(0f, 1f) * PI.toFloat())
+                    reloadDip = sin(((1.95f - e.reloadTimer) / 1.95f).coerceIn(0f, 1f) * PI.toFloat())
                     if (e.reloadTimer <= 0f) {
-                        e.magAmmo = 24
-                        e.state = if (e.coverIndex in coverPoints.indices) AiState.TAKE_COVER else AiState.COMBAT
-                        e.stateTimer = 0.8f
+                        e.magAmmo = 26
+                        e.burstRemaining = 4
+                        e.state = if (distToPlayer < 6.5f || e.coverIndex !in coverPoints.indices) AiState.COMBAT else AiState.TAKE_COVER
+                        e.stateTimer = 0.45f
                     }
                 }
 
                 AiState.SEARCH -> {
                     if (seesPlayer) {
-                        e.state = AiState.SEEK_COVER
-                        e.stateTimer = 0f
+                        enterEngagement(e, distToPlayer)
                     } else {
-                        movedSpeed = steerToward(e, e.lastKnownX, e.lastKnownZ, 2.05f, dt, colliders, faceMovement = true)
-                        val dLast = sqrt((e.lastKnownX - e.x) * (e.lastKnownX - e.x) + (e.lastKnownZ - e.z) * (e.lastKnownZ - e.z))
-                        if (dLast < 1.3f || e.stateTimer <= 0f) {
+                        // Flanking offset while pushing toward player's last known position
+                        val toLx = e.lastKnownX - e.x; val toLz = e.lastKnownZ - e.z
+                        val dLast = sqrt(toLx * toLx + toLz * toLz).coerceAtLeast(0.1f)
+                        val flankOff = if (dLast > 4.0f) e.strafeDir * 1.8f else 0f
+                        val goalX = e.lastKnownX + (-toLz / dLast) * flankOff
+                        val goalZ = e.lastKnownZ + (toLx / dLast) * flankOff
+
+                        movedSpeed = steerToward(e, goalX, goalZ, 2.65f, dt, colliders, faceMovement = true)
+                        if (dLast < 1.5f || e.stuckTimer > 1.2f || e.stateTimer <= 0f) {
+                            e.stuckTimer = 0f
                             e.hasLastKnown = false
                             pickPatrolTarget(e, colliders)
                             e.state = AiState.PATROL
-                            e.stateTimer = 5.0f
+                            e.stateTimer = 4.0f
                         }
                     }
                 }
@@ -1017,10 +1187,14 @@ class EnemySystem {
                     } else {
                         val ax = e.x - playerX; val az = e.z - playerZ
                         val d = sqrt(ax * ax + az * az).coerceAtLeast(0.1f)
-                        movedSpeed = steerToward(e, e.x + (ax / d) * 4f, e.z + (az / d) * 4f, 3.1f, dt, colliders, faceMovement = true)
+                        movedSpeed = steerToward(e, e.x + (ax / d) * 4f, e.z + (az / d) * 4f, 3.1f, dt, colliders, faceMovement = !seesPlayer)
+                        if (seesPlayer) {
+                            turnToward(e, atan2(playerX - e.x, playerZ - e.z), dt * 12f)
+                            tryFireBurst(e, playerX, playerY, playerZ, playerSpeed, movedSpeed, occluders, onEnemyFired)
+                        }
                         if (e.stateTimer <= 0f) {
-                            e.state = AiState.SEEK_COVER
-                            e.stateTimer = 0f
+                            e.state = AiState.COMBAT
+                            e.stateTimer = 2.0f
                         }
                     }
                 }
@@ -1028,8 +1202,8 @@ class EnemySystem {
                 AiState.DEAD -> Unit
             }
 
-            e.crouchBlend += (targetCrouch - e.crouchBlend) * min(1f, dt * 9.0f)
-            e.peekLean += (targetLean - e.peekLean) * min(1f, dt * 8.5f)
+            e.crouchBlend += (targetCrouch - e.crouchBlend) * min(1f, dt * 10.0f)
+            e.peekLean += (targetLean - e.peekLean) * min(1f, dt * 10.0f)
 
             val targetWalk = (movedSpeed / 1.5f).coerceIn(0f, 1f)
             e.walkAmount += (targetWalk - e.walkAmount) * min(1f, dt * 10f)
@@ -1049,9 +1223,23 @@ class EnemySystem {
     }
 
     /**
-     * Exact segment occlusion test between two 3D points (x0,y0,z0) -> (x1,y1,z1)
-     * against all occluders using AABB.intersectsSegment (catches origin-inside-box!).
+     * Decides aggressive combat vs tactical cover on first visual contact:
+     * - Close (< 7m) or AGGRESSIVE rusher: fight IMMEDIATELY in COMBAT!
+     * - Medium/long range with tactical cover preference: move to cover while laying suppressive fire!
      */
+    private fun enterEngagement(e: EnemyActor, distToPlayer: Float) {
+        e.stuckTimer = 0f
+        if (distToPlayer < 7.0f || e.coverSwitchCooldown > 0f || Random.nextFloat() > e.personality.coverPreference) {
+            e.state = AiState.COMBAT
+            e.stateTimer = 1.8f + Random.nextFloat() * 1.4f
+            e.burstRemaining = 3 + Random.nextInt(3)
+        } else {
+            e.state = AiState.SEEK_COVER
+            e.stateTimer = 0f
+            e.burstRemaining = 2 + Random.nextInt(2)
+        }
+    }
+
     private fun isSegmentBlocked(
         x0: Float, y0: Float, z0: Float,
         x1: Float, y1: Float, z1: Float,

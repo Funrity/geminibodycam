@@ -818,7 +818,12 @@ class BodycamRenderer(
                 stepAccum -= 1.0f
                 soundEngine.playFootstep(currentSurface, isSprinting)
                 bodycam.onFootstep(isSprinting, crouching)
-                if (isSprinting) enemySystem.notifySound(playerX, playerZ, 11f)
+                val stepNoiseRadius = when {
+                    isSprinting -> 12.5f
+                    crouching -> 2.2f
+                    else -> 6.5f
+                }
+                enemySystem.notifySound(playerX, playerZ, stepNoiseRadius)
             }
         }
 
