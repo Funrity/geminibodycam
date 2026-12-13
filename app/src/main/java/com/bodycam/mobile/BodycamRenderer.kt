@@ -171,6 +171,7 @@ class BodycamRenderer(
     private val bodycam = BodycamCamera()
     private val tracers = mutableListOf<TracerLine>()
     private val activeColliders = ArrayList<AABB>(96)
+    private val activeOccluders = ArrayList<AABB>(160)
 
     // Matrices
     private val projMatrix = FloatArray(16)
@@ -529,6 +530,11 @@ class BodycamRenderer(
         activeColliders.addAll(lvl.colliders)
         for (d in lvl.doors) activeColliders.add(d.currentCollider())
         for (b in lvl.breakables) if (!b.broken) activeColliders.add(b.box)
+
+        // Full occluders include EVERY solid floor slab, stair, catwalk, lintel & roof for LOS and bullets!
+        activeOccluders.clear()
+        activeOccluders.addAll(activeColliders)
+        activeOccluders.addAll(lvl.extraOccluders)
     }
 
     private fun sampleGround(lvl: LevelGeometry, x: Float, z: Float, currentY: Float): Pair<Float, SurfaceType> {
@@ -593,8 +599,8 @@ class BodycamRenderer(
             fadeBlack = ((deathTimer - 1.8f) / 1.0f).coerceIn(0f, 0.92f)
 
             enemySystem.update(
-                dt, playerX, deathCamY, playerZ, 0f, activeColliders,
-                onEnemyFired = { _, _, _, _ -> },
+                dt, playerX, deathCamY, playerZ, 0f, activeColliders, activeOccluders,
+                onEnemyFired = { _ -> },
                 onBodyHitFloor = { bx, bz, hs -> bloodSystem.spawnBloodPool(bx, bz, hs) },
                 onRifleClatter = { _, _ -> }
             )
@@ -613,8 +619,8 @@ class BodycamRenderer(
 
         if (gameMode == GameModeState.SPECTATING || gameMode == GameModeState.ROUND_DEBRIEF) {
             enemySystem.update(
-                dt, playerX, 1.5f, playerZ, 0f, activeColliders,
-                onEnemyFired = { _, _, _, _ -> },
+                dt, playerX, 1.5f, playerZ, 0f, activeColliders, activeOccluders,
+                onEnemyFired = { _ -> },
                 onBodyHitFloor = { bx, bz, hs -> bloodSystem.spawnBloodPool(bx, bz, hs) },
                 onRifleClatter = { _, _ -> }
             )
@@ -845,24 +851,25 @@ class BodycamRenderer(
         exposure += (targetExposure - exposure) * min(1f, dt * 5.0f)
 
         enemySystem.update(
-            dt = dt, playerX = playerX, playerY = playerY + eyeOffset, playerZ = playerZ, playerSpeed = speed2d, colliders = activeColliders,
-            onEnemyFired = { ex, ey, ez, hitPlayer ->
+            dt = dt, playerX = playerX, playerY = playerY + eyeOffset, playerZ = playerZ, playerSpeed = speed2d,
+            colliders = activeColliders, occluders = activeOccluders,
+            onEnemyFired = { shot ->
                 enemyFlashTimer = 0.08f
-                enemyFlashPos[0] = ex; enemyFlashPos[1] = ey; enemyFlashPos[2] = ez
-                val dist = sqrt((playerX - ex) * (playerX - ex) + (playerZ - ez) * (playerZ - ez))
-                val pan = computeStereoPan(ex, ez, playerX, playerZ, bodycam.lagYaw)
+                enemyFlashPos[0] = shot.startX; enemyFlashPos[1] = shot.startY; enemyFlashPos[2] = shot.startZ
+                val dist = sqrt((playerX - shot.startX) * (playerX - shot.startX) + (playerZ - shot.startZ) * (playerZ - shot.startZ))
+                val pan = computeStereoPan(shot.startX, shot.startZ, playerX, playerZ, bodycam.lagYaw)
                 soundEngine.playEnemyShot(dist, pan)
                 stressSystem.onEnemyShotNear(dist)
 
+                // Tracer strictly follows raycasted bullet path & stops at walls!
                 tracers.add(
                     TracerLine(
-                        ex, ey, ez,
-                        playerX + (Random.nextFloat() - 0.5f) * 0.9f,
-                        playerY + eyeOffset - 0.15f + (Random.nextFloat() - 0.5f) * 0.6f,
-                        playerZ, life = 0.09f, isEnemy = true
+                        shot.startX, shot.startY, shot.startZ,
+                        shot.endX, shot.endY, shot.endZ,
+                        life = 0.085f, isEnemy = true
                     )
                 )
-                if (hitPlayer) {
+                if (shot.hitPlayer) {
                     val dmg = 10 + Random.nextInt(8)
                     health = max(0, health - dmg)
                     damageFlash = 1.0f
@@ -872,9 +879,16 @@ class BodycamRenderer(
                     bodycam.onDamageImpulse(settings.damageFxIntensity)
                     recoilPitch += 0.045f; recoilRoll += (Random.nextFloat() - 0.5f) * 0.18f
                     if (health <= 0) triggerCinematicDeath()
-                } else if (dist < 16f) {
-                    soundEngine.playBulletWhiz(pan)
-                    stressSystem.onBulletWhiz()
+                } else {
+                    if (shot.hitWall) {
+                        bloodSystem.spawnWallSparks(shot.endX, shot.endY, shot.endZ, shot.wallNx, shot.wallNy, shot.wallNz)
+                        val wDist = sqrt((playerX - shot.endX) * (playerX - shot.endX) + (playerZ - shot.endZ) * (playerZ - shot.endZ))
+                        soundEngine.playWallImpact(wDist, computeStereoPan(shot.endX, shot.endZ, playerX, playerZ, bodycam.lagYaw))
+                    }
+                    if (dist < 16f && !shot.hitWall) {
+                        soundEngine.playBulletWhiz(pan)
+                        stressSystem.onBulletWhiz()
+                    }
                 }
             },
             onBodyHitFloor = { bx, bz, hs ->
@@ -934,7 +948,7 @@ class BodycamRenderer(
         bodyYaw += randYaw * 0.55f
         bodycam.onWeaponRecoil(kickMult * (if (w == WeaponType.M870) 1.75f else 1.0f))
 
-        enemySystem.notifySound(playerX, playerZ, 34f)
+        enemySystem.notifySound(playerX, playerZ, 22f)
 
         val baseAimYaw = bodycam.lagYaw + freeAimYaw + recoilYaw + stressSystem.tremorX
         val baseAimPitch = bodycam.lagPitch + freeAimPitch + recoilPitch * 0.65f + stressSystem.tremorY
@@ -985,7 +999,7 @@ class BodycamRenderer(
 
             var wallHit: AABB.RayHit? = null
             var hitDist = maxRange
-            for (c in activeColliders) {
+            for (c in activeOccluders) {
                 val h = c.rayIntersectWithNormal(originX, originY, originZ, dirX, dirY, dirZ, hitDist)
                 if (h != null && h.dist < hitDist) { hitDist = h.dist; wallHit = h }
             }

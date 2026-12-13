@@ -65,6 +65,47 @@ data class AABB(
 
         return if (tMin in 0.01f..maxDist) RayHit(tMin, hitNx, hitNy, hitNz) else null
     }
+
+    /**
+     * Exact segment intersection on [0, maxDist] INCLUDING rays starting inside or touching the AABB.
+     * Used for strict line-of-sight & enemy bullet occlusion so walls can NEVER be bypassed.
+     */
+    fun intersectsSegment(
+        ox: Float, oy: Float, oz: Float,
+        dx: Float, dy: Float, dz: Float,
+        maxDist: Float
+    ): Boolean {
+        if (maxDist <= 0f) return false
+        var tMin = 0.0f
+        var tMax = maxDist
+
+        fun slab(o: Float, d: Float, lo: Float, hi: Float): Boolean {
+            if (abs(d) < 1e-6f) {
+                return o in lo..hi
+            }
+            var t1 = (lo - o) / d
+            var t2 = (hi - o) / d
+            if (t1 > t2) {
+                val tmp = t1
+                t1 = t2
+                t2 = tmp
+            }
+            if (t1 > tMin) tMin = t1
+            if (t2 < tMax) tMax = t2
+            return tMin <= tMax
+        }
+
+        if (!slab(ox, dx, minX, maxX)) return false
+        if (!slab(oy, dy, minY, maxY)) return false
+        if (!slab(oz, dz, minZ, maxZ)) return false
+        return tMax >= 0.0f && tMin <= maxDist
+    }
+
+    fun containsPoint(x: Float, y: Float, z: Float, pad: Float = 0f): Boolean {
+        return x >= minX - pad && x <= maxX + pad &&
+            y >= minY - pad && y <= maxY + pad &&
+            z >= minZ - pad && z <= maxZ + pad
+    }
 }
 
 class MeshBuffer(

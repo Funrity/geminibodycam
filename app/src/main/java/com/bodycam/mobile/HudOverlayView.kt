@@ -365,7 +365,7 @@ class HudOverlayView(
 
         val leftX = 34f * density
         canvas.drawText("BODYCAM", leftX, 58f * density, titlePaint)
-        canvas.drawText("TACTICAL UNIT 14 // BUILD 7.0 // 26 MAPS", leftX, 76f * density, subTextPaint)
+        canvas.drawText("TACTICAL UNIT 14 // BUILD 7.1 // 26 MAPS", leftX, 76f * density, subTextPaint)
         canvas.drawText(
             "SECTORS CLEARED: ${settings.completedCount()} / ${MapId.values().size}   KIA: ${settings.totalKills}",
             leftX, 94f * density, subTextPaint

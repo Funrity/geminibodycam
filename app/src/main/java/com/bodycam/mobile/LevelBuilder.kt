@@ -116,6 +116,7 @@ data class LevelGeometry(
     val lampEmissiveMesh: MeshBuffer,
     val doorUnitMesh: MeshBuffer,
     val colliders: List<AABB>,
+    val extraOccluders: List<AABB>,
     val floorZones: List<FloorZone>,
     val doors: List<InteractiveDoor>,
     val breakables: List<BreakableProp>,
@@ -187,6 +188,7 @@ object LevelBuilder {
         val metal = MeshAccumulator()
         val lamps = MeshAccumulator()
         val colliders = mutableListOf<AABB>()
+        val extraOccluders = mutableListOf<AABB>()
         val zones = mutableListOf<FloorZone>()
         val doors = mutableListOf<InteractiveDoor>()
         val breakables = mutableListOf<BreakableProp>()
@@ -218,14 +220,18 @@ object LevelBuilder {
             wallBox(-halfX, 0f, halfZ, halfX, pH, halfZ + 0.6f)
         }
 
-        fun wallBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true, uv: Float = 0.36f) {
+        fun wallBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true, uv: Float = 0.36f, occlude: Boolean = true) {
             walls.addBox(x0, y0, z0, x1, y1, z1, uv)
-            if (col) colliders.add(AABB(x0, y0, z0, x1, y1, z1))
+            val box = AABB(x0, y0, z0, x1, y1, z1)
+            if (col) colliders.add(box)
+            else if (occlude) extraOccluders.add(box)
         }
 
-        fun metalBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true, uv: Float = 0.45f) {
+        fun metalBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true, uv: Float = 0.45f, occlude: Boolean = true) {
             metal.addBox(x0, y0, z0, x1, y1, z1, uv)
-            if (col) colliders.add(AABB(x0, y0, z0, x1, y1, z1))
+            val box = AABB(x0, y0, z0, x1, y1, z1)
+            if (col) colliders.add(box)
+            else if (occlude) extraOccluders.add(box)
         }
 
         fun barrier(cx: Float, cz: Float, len: Float, alongX: Boolean) {
@@ -303,7 +309,7 @@ object LevelBuilder {
         fun addCeilingLamps(lightPos: FloatArray, count: Int) {
             for (i in 0 until count) {
                 val lx = lightPos[i * 3]; val ly = lightPos[i * 3 + 1]; val lz = lightPos[i * 3 + 2]
-                metalBox(lx - 0.85f, ly + 0.04f, lz - 0.20f, lx + 0.85f, ly + 0.18f, lz + 0.20f, col = false)
+                metalBox(lx - 0.85f, ly + 0.04f, lz - 0.20f, lx + 0.85f, ly + 0.18f, lz + 0.20f, col = false, occlude = false)
                 lamps.addBox(lx - 0.75f, ly - 0.04f, lz - 0.12f, lx + 0.75f, ly + 0.04f, lz + 0.12f, 1f)
             }
         }
@@ -337,7 +343,7 @@ object LevelBuilder {
             isOutdoor = !indoor,
             floorMesh = floor.build(), wallMesh = walls.build(), metalMesh = metal.build(),
             lampEmissiveMesh = lamps.build(), doorUnitMesh = buildUnitCubeMesh(),
-            colliders = colliders, floorZones = zones, doors = doors, breakables = breakables, ammoCrates = crates,
+            colliders = colliders, extraOccluders = extraOccluders, floorZones = zones, doors = doors, breakables = breakables, ammoCrates = crates,
             lightPositions = lightPos, lightBaseColors = lightCol, lightCount = lightCount, flickerLightIndex = flickerIdx,
             skyColor = sky, groundColor = ground, fogColor = fog, fogDensity = fogDensity,
             ceilingHeight = if (indoor) ceilH else 0f, hasRain = hasRain,
