@@ -1,5 +1,6 @@
 package com.bodycam.mobile
 
+import android.content.Context
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -62,6 +63,7 @@ private data class TracerLine(
 )
 
 class BodycamRenderer(
+    private val appContext: Context,
     private val settings: GameSettings,
     private val soundEngine: SoundEngine
 ) : GLSurfaceView.Renderer {
@@ -295,8 +297,8 @@ class BodycamRenderer(
 
         rebuildTextures()
 
-        allWeapons = WeaponModel.buildAll()
-        enemyMeshes = enemySystem.buildEnemyMeshes()
+        allWeapons = WeaponModel.loadAll(appContext)
+        enemyMeshes = enemySystem.loadEnemyMeshes(appContext)
         bloodSystem.initGL()
 
         initPostQuad()
@@ -511,7 +513,8 @@ class BodycamRenderer(
         for (b in lvl.breakables) { b.broken = false; b.hp = 20 }
         for (c in lvl.ammoCrates) { c.usesLeft = 3 }
 
-        enemySystem.startMapOperation(lvl.sectors, lvl.mapId.primaryFaction, lvl.mapId.secondaryFaction)
+        rebuildActiveColliders(lvl)
+        enemySystem.startMapOperation(lvl.sectors, lvl.mapId.primaryFaction, lvl.mapId.secondaryFaction, activeColliders, playerX, playerZ)
         soundEngine.muffleFactor = 0f; soundEngine.stressLevel = 0.08f; soundEngine.healthRatio = 1.0f
 
         if (enterPlaying) {
@@ -887,7 +890,7 @@ class BodycamRenderer(
         if (health > 0 && enemySystem.aliveCount() == 0) {
             if (enemySystem.currentSector < lvl.sectors.size) {
                 val nextIdx = enemySystem.currentSector
-                enemySystem.advanceToSector(nextIdx, lvl.sectors[nextIdx], lvl.mapId.primaryFaction, lvl.mapId.secondaryFaction)
+                enemySystem.advanceToSector(nextIdx, lvl.sectors[nextIdx], lvl.mapId.primaryFaction, lvl.mapId.secondaryFaction, activeColliders, playerX, playerZ)
                 health = min(100, health + 20)
                 radioBannerText = "SECTOR ${nextIdx}/${lvl.sectors.size} CLEARED // PUSH TO SECTOR ${nextIdx + 1}"
                 radioBannerTimer = 4.0f
@@ -1131,7 +1134,7 @@ class BodycamRenderer(
         GLES30.glUniform1f(uLoc(sceneProgram, "uCeilHeight"), lvl.ceilingHeight)
         GLES30.glUniform1f(uLoc(sceneProgram, "uAlpha"), 1.0f)
         GLES30.glUniform1f(uLoc(sceneProgram, "uIsViewmodel"), 0.0f)
-        GLES30.glUniform1f(uLoc(sceneProgram, "uBloodStain"), 0.0f)
+        GLES30.glUniform1f(uLoc(sceneProgram, "uWoundRadius"), 0.0f)
 
         GLES30.glUniform1i(uLoc(sceneProgram, "uAlbedoMap"), 0)
         GLES30.glUniform1i(uLoc(sceneProgram, "uNormalMap"), 1)
@@ -1180,7 +1183,7 @@ class BodycamRenderer(
 
         // 2. Articulated Faction Operators (with height/build variation & wound blood stains!)
         renderArticulatedOperators(camX, camZ)
-        GLES30.glUniform1f(uLoc(sceneProgram, "uBloodStain"), 0.0f)
+        GLES30.glUniform1f(uLoc(sceneProgram, "uWoundRadius"), 0.0f)
 
         // 3. Breakable Glass Panels
         GLES30.glEnable(GLES30.GL_BLEND)
@@ -1235,12 +1238,16 @@ class BodycamRenderer(
 
             val kit = e.faction
             val fMesh = enemyMeshes.factionSets[kit] ?: continue
-            val hitBoost = if (e.hitFlashTimer > 0f) 1.45f else 1.0f
             val v = e.clothVariantTint
-            val cR = kit.clothTint[0] * v * hitBoost; val cG = kit.clothTint[1] * v; val cB = kit.clothTint[2] * v
-            val gR = kit.gearTint[0] * hitBoost; val gG = kit.gearTint[1]; val gB = kit.gearTint[2]
+            val cR = kit.clothTint[0] * v; val cG = kit.clothTint[1] * v; val cB = kit.clothTint[2] * v
+            val gR = kit.gearTint[0]; val gG = kit.gearTint[1]; val gB = kit.gearTint[2]
 
-            GLES30.glUniform1f(uLoc(sceneProgram, "uBloodStain"), e.bloodStain)
+            if (e.woundJoint in 0 until JointId.COUNT && e.woundRadius > 0.01f) {
+                GLES30.glUniform3f(uLoc(sceneProgram, "uWoundPos"), r.px[e.woundJoint], r.py[e.woundJoint], r.pz[e.woundJoint])
+                GLES30.glUniform1f(uLoc(sceneProgram, "uWoundRadius"), e.woundRadius)
+            } else {
+                GLES30.glUniform1f(uLoc(sceneProgram, "uWoundRadius"), 0.0f)
+            }
 
             val shX = r.px[JointId.SHOULDER_R] - r.px[JointId.SHOULDER_L]
             val shY = r.py[JointId.SHOULDER_R] - r.py[JointId.SHOULDER_L]
@@ -1273,9 +1280,9 @@ class BodycamRenderer(
             )
             setModelUniforms(modelMatrix)
             if (fMesh.headUsesSkin) {
-                bindMaterial(matSkin!!, hitBoost, 1f, 1f, metallic = 0.02f, normalStr = 0.5f)
+                bindMaterial(matSkin!!, 1f, 1f, 1f, metallic = 0.02f, normalStr = 0.5f)
             } else {
-                bindMaterial(matPolymer!!, hitBoost, 1f, 1f, metallic = 0.05f, normalStr = 0.7f)
+                bindMaterial(matPolymer!!, 1f, 1f, 1f, metallic = 0.05f, normalStr = 0.7f)
             }
             fMesh.headFaceOrMaskMesh.draw()
             bindMaterial(matTacticalGear!!, gR, gG, gB, metallic = 0.16f, normalStr = 1.0f)
@@ -1309,13 +1316,13 @@ class BodycamRenderer(
             drawLimb(r, JointId.KNEE_R, JointId.FOOT_R, hipX, hipY, hipZ, enemyMeshes.shinClothMesh, e.buildScale)
 
             if (!farLod) {
-                bindMaterial(matPolymer!!, hitBoost, 1f, 1f, metallic = 0.14f, normalStr = 0.8f)
+                bindMaterial(matPolymer!!, 1f, 1f, 1f, metallic = 0.14f, normalStr = 0.8f)
                 drawLimb(r, JointId.KNEE_L, JointId.FOOT_L, hipX, hipY, hipZ, enemyMeshes.shinGearMesh, e.buildScale)
                 drawLimb(r, JointId.KNEE_R, JointId.FOOT_R, hipX, hipY, hipZ, enemyMeshes.shinGearMesh, e.buildScale)
             }
 
             // Enemy Rifle
-            GLES30.glUniform1f(uLoc(sceneProgram, "uBloodStain"), 0.0f)
+            GLES30.glUniform1f(uLoc(sceneProgram, "uWoundRadius"), 0.0f)
             if (e.alive) {
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, r.px[JointId.HAND_R], r.py[JointId.HAND_R] + 0.04f, r.pz[JointId.HAND_R])
@@ -1368,7 +1375,7 @@ class BodycamRenderer(
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
         GLES30.glUniform1f(uLoc(sceneProgram, "uIsViewmodel"), 1.0f)
-        GLES30.glUniform1f(uLoc(sceneProgram, "uBloodStain"), 0.0f)
+        GLES30.glUniform1f(uLoc(sceneProgram, "uWoundRadius"), 0.0f)
 
         val wSet = allWeapons.forType(currentWeapon)
         val wIdx = currentWeapon.ordinal

@@ -33,7 +33,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         settings = GameSettings(this)
         soundEngine = SoundEngine(settings)
-        renderer = BodycamRenderer(settings, soundEngine)
+        renderer = BodycamRenderer(applicationContext, settings, soundEngine)
         glView = BodycamGLView(this, renderer)
         hudView = HudOverlayView(this, settings, renderer)
 

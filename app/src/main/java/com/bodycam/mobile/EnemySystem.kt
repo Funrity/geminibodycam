@@ -1,5 +1,6 @@
 package com.bodycam.mobile
 
+import android.content.Context
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
@@ -8,21 +9,20 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
-/**
- * 6 genuinely distinct 3D faction kits (different helmets, masks, vests, packs & silhouettes).
- */
 enum class FactionKit(
+    val glbFile: String,
+    val headUsesSkin: Boolean,
     val clothTint: FloatArray,
     val gearTint: FloatArray,
     val visorTint: FloatArray,
     val visorGlowing: Boolean
 ) {
-    SWAT_HEAVY(floatArrayOf(0.55f, 0.62f, 0.78f), floatArrayOf(0.45f, 0.48f, 0.56f), floatArrayOf(0.28f, 0.48f, 0.65f), false),
-    SCAVENGER(floatArrayOf(0.88f, 0.82f, 0.70f), floatArrayOf(0.75f, 0.66f, 0.52f), floatArrayOf(0.1f, 0.1f, 0.1f), false),
-    NIGHT_OPS(floatArrayOf(0.42f, 0.45f, 0.48f), floatArrayOf(0.38f, 0.40f, 0.44f), floatArrayOf(0.20f, 0.92f, 0.48f), true),
-    CBRN_HAZMAT(floatArrayOf(0.95f, 0.86f, 0.52f), floatArrayOf(0.45f, 0.48f, 0.45f), floatArrayOf(0.72f, 0.64f, 0.22f), false),
-    PMC_CONTRACTOR(floatArrayOf(0.78f, 0.76f, 0.72f), floatArrayOf(0.96f, 0.84f, 0.64f), floatArrayOf(0.35f, 0.35f, 0.38f), false),
-    MILITIA_WOODLAND(floatArrayOf(0.62f, 0.76f, 0.55f), floatArrayOf(0.72f, 0.64f, 0.48f), floatArrayOf(0.15f, 0.15f, 0.15f), false)
+    SWAT_HEAVY("models/faction_swat.glb", false, floatArrayOf(0.55f, 0.62f, 0.78f), floatArrayOf(0.45f, 0.48f, 0.56f), floatArrayOf(0.28f, 0.48f, 0.65f), false),
+    SCAVENGER("models/faction_scavenger.glb", true, floatArrayOf(0.88f, 0.82f, 0.70f), floatArrayOf(0.75f, 0.66f, 0.52f), floatArrayOf(0.1f, 0.1f, 0.1f), false),
+    NIGHT_OPS("models/faction_nightops.glb", false, floatArrayOf(0.42f, 0.45f, 0.48f), floatArrayOf(0.38f, 0.40f, 0.44f), floatArrayOf(0.20f, 0.92f, 0.48f), true),
+    CBRN_HAZMAT("models/faction_cbrn.glb", false, floatArrayOf(0.95f, 0.86f, 0.52f), floatArrayOf(0.45f, 0.48f, 0.45f), floatArrayOf(0.72f, 0.64f, 0.22f), false),
+    PMC_CONTRACTOR("models/faction_pmc.glb", true, floatArrayOf(0.78f, 0.76f, 0.72f), floatArrayOf(0.96f, 0.84f, 0.64f), floatArrayOf(0.35f, 0.35f, 0.38f), false),
+    MILITIA_WOODLAND("models/faction_militia.glb", true, floatArrayOf(0.62f, 0.76f, 0.55f), floatArrayOf(0.72f, 0.64f, 0.48f), floatArrayOf(0.15f, 0.15f, 0.15f), false)
 }
 
 data class EnemyHitResult(
@@ -53,9 +53,9 @@ class EnemyActor(
     var walkPhase: Float = 0f,
     var walkAmount: Float = 0f,
     var muzzleFlashTimer: Float = 0f,
-    var hitFlashTimer: Float = 0f,
     var hitFlinch: Float = 0f,
-    var bloodStain: Float = 0f,
+    var woundJoint: Int = -1,
+    var woundRadius: Float = 0f,
     val ragdoll: RagdollBody = RagdollBody()
 )
 
@@ -88,208 +88,130 @@ class EnemySystem {
     var totalSectors: Int = 3
         private set
 
-    fun buildEnemyMeshes(): EnemyMeshes {
+    /**
+     * Loads all high-poly sculpted soldier limbs and all 6 faction kits directly from .glb assets!
+     */
+    fun loadEnemyMeshes(context: Context): EnemyMeshes {
         val factionMap = HashMap<FactionKit, FactionMeshSet>()
         for (kit in FactionKit.values()) {
-            factionMap[kit] = buildFactionKitMeshes(kit)
+            val fm = GlbLoader.loadNamedMeshes(context, kit.glbFile)
+            fun req(k: String): MeshBuffer = fm[k] ?: error("Missing '$k' in ${kit.glbFile}")
+            factionMap[kit] = FactionMeshSet(
+                headFaceOrMaskMesh = req("head_face"),
+                headUsesSkin = kit.headUsesSkin,
+                headGearMesh = req("head_gear"),
+                visorMesh = req("visor"),
+                torsoClothMesh = req("torso_cloth"),
+                torsoGearMesh = req("torso_gear")
+            )
         }
 
-        // Anatomical tapered limbs shared across skeletons (scaled per soldier buildScale!)
-        val uArm = MeshAccumulator()
-        uArm.addEllipsoid(0f, 0.04f, 0f, 0.072f, 0.085f, 0.072f, 6, 8)
-        uArm.addCylinder(0f, 0.0f, 0f, 0f, 1.0f, 0f, 0.068f, 0.055f, 10, uvScale = 2.5f)
-        uArm.addEllipsoid(0f, 0.98f, 0f, 0.056f, 0.068f, 0.056f, 5, 8)
-
-        val fArm = MeshAccumulator()
-        fArm.addCylinder(0f, 0.0f, 0f, 0f, 0.82f, 0f, 0.055f, 0.042f, 10, uvScale = 2.5f)
-        fArm.addEllipsoid(0f, 0.96f, 0f, 0.044f, 0.092f, 0.050f, 6, 8)
-
-        val thigh = MeshAccumulator()
-        thigh.addEllipsoid(0f, 0.04f, 0f, 0.095f, 0.11f, 0.095f, 6, 10)
-        thigh.addCylinder(0f, 0.0f, 0f, 0f, 1.0f, 0f, 0.094f, 0.072f, 10, uvScale = 2.2f)
-        thigh.addBox(-0.102f, 0.34f, -0.045f, 0.102f, 0.64f, 0.045f, 3.0f)
-
-        val shinC = MeshAccumulator()
-        val shinG = MeshAccumulator()
-        shinC.addCylinder(0f, 0.0f, 0f, 0f, 0.78f, 0f, 0.072f, 0.054f, 10, uvScale = 2.2f)
-        shinG.addEllipsoid(0f, 0.05f, 0.068f, 0.060f, 0.092f, 0.036f, 6, 8)
-        shinG.addCylinder(0f, 0.74f, 0f, 0f, 1.02f, 0f, 0.058f, 0.062f, 10)
-        shinG.addBox(-0.056f, 0.92f, -0.075f, 0.056f, 1.06f, 0.165f, 3.0f)
-
-        // Detailed enemy carbine
-        val rMetal = MeshAccumulator()
-        val rPoly = MeshAccumulator()
-        val rFlash = MeshAccumulator()
-        rMetal.addBox(-0.022f, -0.035f, -0.06f, 0.022f, 0.035f, 0.22f, 3.5f)
-        rMetal.addCylinder(0f, 0.008f, 0.22f, 0f, 0.008f, 0.66f, 0.014f, 0.012f, 10)
-        rMetal.addCylinder(0f, 0.008f, 0.66f, 0f, 0.008f, 0.78f, 0.020f, 0.020f, 10)
-        rMetal.addBox(-0.020f, 0.035f, 0.02f, 0.020f, 0.085f, 0.14f, 3.5f)
-        rPoly.addBox(-0.026f, -0.024f, 0.22f, 0.026f, 0.032f, 0.50f, 3.5f)
-        rPoly.addBox(-0.015f, -0.185f, 0.11f, 0.015f, -0.032f, 0.185f, 3.5f)
-        rPoly.addCylinder(0f, -0.032f, 0.01f, 0f, -0.135f, -0.025f, 0.016f, 0.018f, 8)
-        rPoly.addBox(-0.022f, -0.042f, -0.28f, 0.022f, 0.028f, -0.06f, 3.5f)
-
-        rFlash.addCylinder(0f, 0.008f, 0.78f, 0f, 0.008f, 0.98f, 0.038f, 0.005f, 8)
-        rFlash.addCylinder(-0.09f, 0.008f, 0.80f, 0.09f, 0.008f, 0.80f, 0.014f, 0.014f, 6)
-        rFlash.addCylinder(0f, -0.082f, 0.80f, 0f, 0.098f, 0.80f, 0.014f, 0.014f, 6)
+        val lm = GlbLoader.loadNamedMeshes(context, "models/soldier_limbs.glb")
+        fun reqL(k: String): MeshBuffer = lm[k] ?: error("Missing '$k' in models/soldier_limbs.glb")
 
         return EnemyMeshes(
             factionSets = factionMap,
-            upperArmMesh = uArm.build(),
-            forearmMesh = fArm.build(),
-            thighMesh = thigh.build(),
-            shinClothMesh = shinC.build(),
-            shinGearMesh = shinG.build(),
-            rifleMetalMesh = rMetal.build(),
-            riflePolyMesh = rPoly.build(),
-            flashMesh = rFlash.build()
+            upperArmMesh = reqL("upper_arm"),
+            forearmMesh = reqL("forearm"),
+            thighMesh = reqL("thigh"),
+            shinClothMesh = reqL("shin_cloth"),
+            shinGearMesh = reqL("shin_gear"),
+            rifleMetalMesh = reqL("rifle_metal"),
+            riflePolyMesh = reqL("rifle_poly"),
+            flashMesh = reqL("rifle_flash")
         )
     }
 
-    private fun buildFactionKitMeshes(kit: FactionKit): FactionMeshSet {
-        val face = MeshAccumulator()
-        val headGear = MeshAccumulator()
-        val visor = MeshAccumulator()
-        val tCloth = MeshAccumulator()
-        val tGear = MeshAccumulator()
-
-        // Base sculpted human head & neck + jaw/nose structure
-        face.addCylinder(0f, 0.05f, 0f, 0f, 0.45f, 0f, 0.066f, 0.060f, 10)
-        face.addEllipsoid(0f, 0.72f, 0.01f, 0.094f, 0.125f, 0.106f, 8, 12)
-        face.addEllipsoid(0f, 0.62f, 0.045f, 0.062f, 0.068f, 0.072f, 6, 8) // Sculpted jaw/chin
-
-        // Base human torso + pelvis
-        tCloth.addCylinder(0f, 0.0f, 0f, 0f, 1.04f, 0f, 0.155f, 0.185f, 12, uvScale = 2.0f)
-        tCloth.addEllipsoid(0f, 0.96f, 0f, 0.245f, 0.14f, 0.135f, 6, 12)
-        tCloth.addEllipsoid(0f, 0.02f, 0f, 0.185f, 0.15f, 0.135f, 6, 10)
-        tGear.addCylinder(0f, -0.02f, 0f, 0f, 0.14f, 0f, 0.195f, 0.195f, 12, uvScale = 3.0f)
-
-        var usesSkin = false
-
-        when (kit) {
-            FactionKit.SWAT_HEAVY -> {
-                // Heavy Altyn / Riot ballistic helmet + wrap-around armored face shield + shoulder pauldrons
-                headGear.addEllipsoid(0f, 0.80f, -0.005f, 0.122f, 0.120f, 0.132f, 8, 12)
-                headGear.addBox(-0.125f, 0.62f, 0.04f, 0.125f, 0.78f, 0.148f, 3f) // Armored visor frame
-                visor.addBox(-0.095f, 0.68f, 0.142f, 0.095f, 0.75f, 0.154f, 1f)   // Armored eye slit
-                // Heavy full-coverage SWAT vest + neck collar + bulky shoulder pauldrons
-                tGear.addBox(-0.20f, 0.18f, 0.105f, 0.20f, 1.00f, 0.215f, 3.0f)
-                tGear.addBox(-0.20f, 0.18f, -0.215f, 0.20f, 1.00f, -0.105f, 3.0f)
-                tGear.addCylinder(0f, 0.98f, 0f, 0f, 1.15f, 0f, 0.15f, 0.13f, 10) // Armored gorget collar
-                tGear.addEllipsoid(-0.26f, 0.94f, 0f, 0.085f, 0.13f, 0.11f, 6, 8)  // Left pauldron
-                tGear.addEllipsoid(0.26f, 0.94f, 0f, 0.085f, 0.13f, 0.11f, 6, 8)   // Right pauldron
-                for (mi in -1..1) tGear.addBox(mi * 0.10f - 0.04f, 0.26f, 0.21f, mi * 0.10f + 0.04f, 0.62f, 0.255f, 4f)
-            }
-
-            FactionKit.SCAVENGER -> {
-                // Knit beanie + exposed face/skin + light chest rig + civilian hiking backpack
-                usesSkin = true
-                headGear.addEllipsoid(0f, 0.84f, -0.01f, 0.104f, 0.095f, 0.114f, 6, 10) // Knit beanie
-                headGear.addBox(-0.09f, 0.56f, 0.06f, 0.09f, 0.67f, 0.115f, 3f) // Lower bandana/mask
-                visor.addBox(-0.01f, 0.72f, 0.09f, 0.01f, 0.73f, 0.095f, 1f)
-                // Lightweight chest rig + bulky canvas rucksack on back
-                tGear.addBox(-0.15f, 0.42f, 0.13f, 0.15f, 0.76f, 0.195f, 3.5f)
-                tGear.addBox(-0.18f, 0.22f, -0.34f, 0.18f, 0.96f, -0.15f, 2.5f) // Large backpack
-                tGear.addCylinder(0f, 0.98f, -0.25f, 0f, 0.98f, -0.25f, 0.06f, 0.06f, 6)
-            }
-
-            FactionKit.NIGHT_OPS -> {
-                // Ops-Core FAST helmet + GPNVG-18 Panoramic 4-tube Night Vision Goggles!
-                headGear.addEllipsoid(0f, 0.80f, -0.008f, 0.114f, 0.112f, 0.126f, 8, 12)
-                headGear.addEllipsoid(-0.116f, 0.68f, 0f, 0.026f, 0.048f, 0.042f, 6, 8)
-                headGear.addEllipsoid(0.116f, 0.68f, 0f, 0.026f, 0.048f, 0.042f, 6, 8)
-                headGear.addBox(-0.055f, 0.70f, -0.145f, 0.055f, 0.82f, -0.105f, 4f) // Counterweight battery
-                // 4 panoramic NVG tubes!
-                for (nx in listOf(-0.068f, -0.024f, 0.024f, 0.068f)) {
-                    headGear.addCylinder(nx, 0.82f, 0.11f, nx, 0.80f, 0.195f, 0.016f, 0.015f, 8)
-                    visor.addCylinder(nx, 0.80f, 0.192f, nx, 0.80f, 0.202f, 0.013f, 0.013f, 8)
-                }
-                // Sleek JPC plate carrier + radio whip antenna
-                tGear.addBox(-0.17f, 0.28f, 0.105f, 0.17f, 0.96f, 0.185f, 3.0f)
-                tGear.addBox(-0.17f, 0.28f, -0.185f, 0.17f, 0.96f, -0.105f, 3.0f)
-                tGear.addCylinder(-0.13f, 0.88f, -0.205f, -0.14f, 1.52f, -0.22f, 0.008f, 0.004f, 6)
-                for (mi in -1..1) tGear.addBox(mi * 0.095f - 0.038f, 0.30f, 0.182f, mi * 0.095f + 0.038f, 0.64f, 0.225f, 4f)
-            }
-
-            FactionKit.CBRN_HAZMAT -> {
-                // Hooded CBRN suit + dual-canister gas mask + twin back oxygen tanks!
-                headGear.addEllipsoid(0f, 0.76f, -0.01f, 0.124f, 0.136f, 0.134f, 8, 10) // Hazmat hood
-                headGear.addCylinder(0f, 0.62f, 0.08f, 0f, 0.56f, 0.175f, 0.044f, 0.032f, 10) // Gas mask snout
-                headGear.addCylinder(-0.045f, 0.58f, 0.12f, -0.105f, 0.54f, 0.155f, 0.034f, 0.034f, 10) // Left filter canister
-                headGear.addCylinder(0.045f, 0.58f, 0.12f, 0.105f, 0.54f, 0.155f, 0.034f, 0.034f, 10)  // Right filter canister
-                visor.addBox(-0.075f, 0.69f, 0.115f, 0.075f, 0.77f, 0.138f, 1f) // Gas mask panoramic lens
-                // Twin oxygen respirator cylinders on back + light chest harness
-                tGear.addCylinder(-0.085f, 0.28f, -0.24f, -0.085f, 0.96f, -0.24f, 0.068f, 0.068f, 10)
-                tGear.addCylinder(0.085f, 0.28f, -0.24f, 0.085f, 0.96f, -0.24f, 0.068f, 0.068f, 10)
-                tGear.addBox(-0.15f, 0.34f, 0.12f, 0.15f, 0.86f, 0.18f, 3.0f)
-            }
-
-            FactionKit.PMC_CONTRACTOR -> {
-                // Tactical baseball cap + ComTac headset + ballistic sunglasses + shemagh neck scarf
-                usesSkin = true
-                headGear.addEllipsoid(0f, 0.82f, -0.005f, 0.104f, 0.085f, 0.112f, 6, 10) // Cap crown
-                headGear.addBox(-0.082f, 0.77f, 0.075f, 0.082f, 0.80f, 0.185f, 4f)       // Cap brim!
-                headGear.addEllipsoid(-0.106f, 0.68f, 0f, 0.025f, 0.046f, 0.040f, 6, 8)  // ComTac L
-                headGear.addEllipsoid(0.106f, 0.68f, 0f, 0.025f, 0.046f, 0.040f, 6, 8)   // ComTac R
-                visor.addBox(-0.072f, 0.70f, 0.102f, 0.072f, 0.745f, 0.118f, 1f)         // Tactical eyewear
-                // Shemagh scarf + coyote plate carrier
-                tGear.addCylinder(0f, 0.96f, 0f, 0f, 1.12f, 0f, 0.135f, 0.120f, 10)
-                tGear.addBox(-0.165f, 0.30f, 0.11f, 0.165f, 0.92f, 0.185f, 3.0f)
-                tGear.addBox(-0.165f, 0.30f, -0.185f, 0.165f, 0.92f, -0.11f, 3.0f)
-                for (mi in -1..1) tGear.addBox(mi * 0.09f - 0.036f, 0.32f, 0.182f, mi * 0.09f + 0.036f, 0.64f, 0.222f, 4f)
-            }
-
-            FactionKit.MILITIA_WOODLAND -> {
-                // Wide-brim woodland boonie hat + exposed face + Smersh harness + field pack
-                usesSkin = true
-                headGear.addCylinder(0f, 0.78f, 0f, 0f, 0.88f, 0f, 0.102f, 0.096f, 10)   // Boonie crown
-                headGear.addCylinder(0f, 0.77f, 0f, 0f, 0.79f, 0f, 0.185f, 0.175f, 14)   // Wide brim!
-                visor.addBox(-0.01f, 0.72f, 0.09f, 0.01f, 0.73f, 0.095f, 1f)
-                // Waist pouches + shoulder harness + field pack
-                tGear.addBox(-0.22f, 0.12f, 0.08f, -0.10f, 0.44f, 0.21f, 3.5f)
-                tGear.addBox(0.10f, 0.12f, 0.08f, 0.22f, 0.44f, 0.21f, 3.5f)
-                tGear.addBox(-0.17f, 0.26f, -0.30f, 0.17f, 0.88f, -0.14f, 3.0f)
-            }
-        }
-
-        return FactionMeshSet(
-            headFaceOrMaskMesh = face.build(),
-            headUsesSkin = usesSkin,
-            headGearMesh = headGear.build(),
-            visorMesh = visor.build(),
-            torsoClothMesh = tCloth.build(),
-            torsoGearMesh = tGear.build()
-        )
-    }
-
-    fun startMapOperation(sectors: List<List<Pair<Float, Float>>>, primaryFaction: FactionKit, secondaryFaction: FactionKit) {
+    fun startMapOperation(
+        sectors: List<List<Pair<Float, Float>>>,
+        primaryFaction: FactionKit,
+        secondaryFaction: FactionKit,
+        colliders: List<AABB>,
+        playerX: Float,
+        playerZ: Float
+    ) {
         totalSectors = sectors.size.coerceAtLeast(1)
         currentSector = 1
         enemies.clear()
-        spawnSectorSquad(sectors[0], primaryFaction, secondaryFaction)
+        spawnSectorSquad(sectors[0], primaryFaction, secondaryFaction, colliders, playerX, playerZ)
     }
 
-    fun advanceToSector(sectorIndex: Int, spawnPoints: List<Pair<Float, Float>>, primaryFaction: FactionKit, secondaryFaction: FactionKit) {
+    fun advanceToSector(
+        sectorIndex: Int,
+        spawnPoints: List<Pair<Float, Float>>,
+        primaryFaction: FactionKit,
+        secondaryFaction: FactionKit,
+        colliders: List<AABB>,
+        playerX: Float,
+        playerZ: Float
+    ) {
         currentSector = sectorIndex + 1
-        // Keep up to 12 fallen ragdoll bodies on the map for gritty battlefield persistence!
-        while (enemies.size > 12) {
+        while (enemies.size > 14) {
             val deadIdx = enemies.indexOfFirst { !it.alive }
             if (deadIdx >= 0) enemies.removeAt(deadIdx) else break
         }
-        spawnSectorSquad(spawnPoints, primaryFaction, secondaryFaction)
+        spawnSectorSquad(spawnPoints, primaryFaction, secondaryFaction, colliders, playerX, playerZ)
+    }
+
+    /**
+     * Audited Safe-Spawn Validator: guarantees ZERO enemies spawn inside walls, pillars,
+     * shelves, containers, cars, doors, overlapping each other, or right on top of the player!
+     */
+    private fun findSafeSpawn(
+        rawX: Float,
+        rawZ: Float,
+        colliders: List<AABB>,
+        playerX: Float,
+        playerZ: Float
+    ): Pair<Float, Float>? {
+        fun isClear(tx: Float, tz: Float): Boolean {
+            // Check 0.72m full-body clearance against every collider
+            if (collidesPoint(tx, tz, 0.72f, colliders)) return false
+            // Never spawn right on top of player (< 5.0m)
+            val pdx = tx - playerX; val pdz = tz - playerZ
+            if (pdx * pdx + pdz * pdz < 25.0f) return false
+            // Never overlap another living enemy (< 2.2m)
+            for (other in enemies) {
+                if (!other.alive) continue
+                val edx = tx - other.x; val edz = tz - other.z
+                if (edx * edx + edz * edz < 4.84f) return false
+            }
+            return true
+        }
+
+        if (isClear(rawX, rawZ)) return rawX to rawZ
+
+        // Spiral search outward in concentric rings up to 6m to find a guaranteed-valid clear floor tile
+        for (ring in 1..8) {
+            val r = ring * 0.75f
+            val steps = 8 + ring * 4
+            for (s in 0 until steps) {
+                val ang = (2.0 * Math.PI * s / steps).toFloat()
+                val tx = rawX + cos(ang) * r
+                val tz = rawZ + sin(ang) * r
+                if (isClear(tx, tz)) return tx to tz
+            }
+        }
+        return null
     }
 
     private fun spawnSectorSquad(
         spawnPoints: List<Pair<Float, Float>>,
         primaryFaction: FactionKit,
-        secondaryFaction: FactionKit
+        secondaryFaction: FactionKit,
+        colliders: List<AABB>,
+        playerX: Float,
+        playerZ: Float
     ) {
         for (i in spawnPoints.indices) {
-            val (sx, sz) = spawnPoints[i]
+            val (rawX, rawZ) = spawnPoints[i]
+            val safe = findSafeSpawn(rawX, rawZ, colliders, playerX, playerZ) ?: continue
+            val (sx, sz) = safe
+
             val kit = if (i % 3 == 2) secondaryFaction else primaryFaction
-            val hScale = 0.94f + Random.nextFloat() * 0.14f // Realistic height diversity
-            val bScale = 0.92f + Random.nextFloat() * 0.18f // Realistic shoulder/torso build diversity
-            val shade = 0.86f + Random.nextFloat() * 0.26f
+            val hScale = 0.94f + Random.nextFloat() * 0.14f
+            val bScale = 0.92f + Random.nextFloat() * 0.16f
+            val shade = 0.88f + Random.nextFloat() * 0.24f
 
             val actor = EnemyActor(
                 x = sx,
@@ -314,9 +236,7 @@ class EnemySystem {
         for (e in enemies) {
             if (!e.alive) continue
             val dx = px - e.x; val dz = pz - e.z
-            if (dx * dx + dz * dz < radius * radius) {
-                e.alertTimer = 10.0f
-            }
+            if (dx * dx + dz * dz < radius * radius) e.alertTimer = 10.0f
         }
     }
 
@@ -375,8 +295,11 @@ class EnemySystem {
     ): Boolean {
         val e = enemies.getOrNull(hit.enemyIndex) ?: return false
 
+        // Localized bullet wound right at the struck joint (max ~0.16m radius — NEVER turns body red!)
+        e.woundJoint = hit.impactJoint
+        e.woundRadius = min(0.17f, max(e.woundRadius, if (hit.isHeadshot) 0.11f else 0.14f))
+
         if (hit.isDeadRagdoll) {
-            e.bloodStain = min(1.0f, e.bloodStain + 0.22f)
             e.ragdoll.applyImpulse(hit.impactJoint, bulletDx * ragdollForce, bulletDy * ragdollForce + 1.2f, bulletDz * ragdollForce)
             return false
         }
@@ -388,14 +311,11 @@ class EnemySystem {
             else -> baseDamage
         }
         e.hp -= dmg
-        e.bloodStain = min(1.0f, e.bloodStain + (if (hit.isHeadshot) 0.65f else 0.38f))
-        e.hitFlashTimer = 0.14f
         e.hitFlinch = 1.0f
         e.alertTimer = 12.0f
 
         if (e.hp <= 0) {
             e.alive = false
-            e.bloodStain = min(1.0f, e.bloodStain + 0.35f)
             e.ragdoll.poseFromLiving(e.x, e.z, e.yaw, e.walkPhase, e.walkAmount, 0f)
             val forceScale = (ragdollForce / 4.4f).coerceIn(0.8f, 2.2f)
             e.ragdoll.activateRagdoll(
@@ -423,7 +343,6 @@ class EnemySystem {
     ) {
         for (e in enemies) {
             if (e.muzzleFlashTimer > 0f) e.muzzleFlashTimer = max(0f, e.muzzleFlashTimer - dt)
-            if (e.hitFlashTimer > 0f) e.hitFlashTimer = max(0f, e.hitFlashTimer - dt)
             if (e.hitFlinch > 0f) e.hitFlinch = max(0f, e.hitFlinch - dt * 4.5f)
 
             if (!e.alive) {
@@ -481,8 +400,8 @@ class EnemySystem {
                 val prevX = e.x; val prevZ = e.z
                 val nextX = e.x + mx * dt
                 val nextZ = e.z + mz * dt
-                if (!collidesPoint(nextX, e.z, 0.42f, colliders)) e.x = nextX
-                if (!collidesPoint(e.x, nextZ, 0.42f, colliders)) e.z = nextZ
+                if (!collidesPoint(nextX, e.z, 0.52f, colliders)) e.x = nextX
+                if (!collidesPoint(e.x, nextZ, 0.52f, colliders)) e.z = nextZ
                 movedSpeed = sqrt((e.x - prevX) * (e.x - prevX) + (e.z - prevZ) * (e.z - prevZ)) / dt
 
                 if (hasLOS) {
@@ -499,7 +418,6 @@ class EnemySystem {
                 }
             }
 
-            // Foot-planted stride phase locked directly to ground distance traveled (prevents foot sliding!)
             val targetWalk = (movedSpeed / 1.4f).coerceIn(0f, 1f)
             e.walkAmount += (targetWalk - e.walkAmount) * min(1f, dt * 10f)
             if (movedSpeed > 0.05f) {

@@ -69,7 +69,8 @@ uniform float uNormalStrength;
 uniform float uFogDensity;
 uniform float uAlpha;
 uniform float uIsViewmodel;
-uniform float uBloodStain;
+uniform vec3 uWoundPos;
+uniform float uWoundRadius;
 
 out vec4 fragColor;
 
@@ -126,12 +127,14 @@ void main() {
         return;
     }
 
-    // Realistic gunshot blood soaking on injured/fallen soldier clothing & armor
-    if (uBloodStain > 0.02) {
-        float stainPattern = clamp(sin(vTexCoord.x * 11.0 + vWorldPos.y * 5.0) * cos(vTexCoord.y * 9.0 - vWorldPos.x * 4.0) * 0.5 + 0.5, 0.0, 1.0);
-        float mask = smoothstep(0.65 - uBloodStain * 0.58, 0.82 - uBloodStain * 0.45, stainPattern) * uBloodStain;
-        albedo = mix(albedo, vec3(0.07, 0.005, 0.006), clamp(mask * 0.88, 0.0, 0.88));
-        roughness = mix(roughness, 0.22, clamp(mask * 0.75, 0.0, 0.75));
+    // Localized bullet-entry wound soak (preserves original uniform/vest/helmet materials everywhere else!)
+    if (uWoundRadius > 0.01) {
+        float wDist = length(vWorldPos - uWoundPos);
+        if (wDist < uWoundRadius) {
+            float edge = smoothstep(uWoundRadius, uWoundRadius * 0.22, wDist);
+            albedo = mix(albedo, vec3(0.045, 0.004, 0.005), edge * 0.82);
+            roughness = mix(roughness, 0.24, edge * 0.70);
+        }
     }
 
     vec3 Nbase = normalize(vNormal);
