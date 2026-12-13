@@ -92,7 +92,10 @@ class RagdollBody {
         yaw: Float,
         walkPhase: Float,
         walkAmount: Float,
-        hitFlinch: Float
+        hitFlinch: Float,
+        crouchBlend: Float = 0f,
+        peekLean: Float = 0f,
+        reloadDip: Float = 0f
     ) {
         val fwdX = sin(yaw)
         val fwdZ = cos(yaw)
@@ -106,34 +109,43 @@ class RagdollBody {
             ox[id] = wx; oy[id] = ly; oz[id] = wz
         }
 
-        val stride = sin(walkPhase) * 0.24f * walkAmount
+        val c = crouchBlend.coerceIn(0f, 1f)
+        val leanX = peekLean.coerceIn(-1f, 1f) * 0.22f
+        val rDip = reloadDip.coerceIn(0f, 1f)
+
+        val stride = sin(walkPhase) * (0.24f - c * 0.10f) * walkAmount
         val liftL = max(0f, cos(walkPhase)) * 0.08f * walkAmount
         val liftR = max(0f, -cos(walkPhase)) * 0.08f * walkAmount
-        val bob = abs(sin(walkPhase)) * 0.035f * walkAmount
+        val bob = abs(sin(walkPhase)) * 0.032f * walkAmount
         val flinchBack = hitFlinch * 0.12f
 
-        // Core spine
-        setJ(JointId.PELVIS, 0f, 0.92f + bob, 0f)
-        setJ(JointId.CHEST, 0f, 1.38f + bob, -flinchBack * 0.7f)
-        setJ(JointId.HEAD, 0f, 1.66f + bob, 0.02f - flinchBack)
+        // Realistic crouch lowers pelvis & leans torso slightly forward
+        val dropY = c * 0.40f
+        val crouchFwd = c * 0.11f
 
-        // Shoulders & arms aiming tactical carbine forward (+Z)
-        setJ(JointId.SHOULDER_L, -0.22f, 1.40f + bob, -flinchBack * 0.6f)
-        setJ(JointId.ELBOW_L, -0.24f, 1.18f + bob, 0.20f)
-        setJ(JointId.HAND_L, -0.05f, 1.24f + bob, 0.44f)
+        // Core spine with tactical corner lean
+        setJ(JointId.PELVIS, leanX * 0.25f, 0.92f - dropY + bob, -c * 0.04f)
+        setJ(JointId.CHEST, leanX * 0.80f, 1.38f - dropY * 1.05f + bob, crouchFwd - flinchBack * 0.7f)
+        setJ(JointId.HEAD, leanX * 1.05f, 1.66f - dropY * 1.08f + bob, crouchFwd + 0.03f - flinchBack)
 
-        setJ(JointId.SHOULDER_R, 0.22f, 1.40f + bob, -flinchBack * 0.6f)
-        setJ(JointId.ELBOW_R, 0.25f, 1.16f + bob, 0.14f)
-        setJ(JointId.HAND_R, 0.08f, 1.22f + bob, 0.26f)
+        // Shoulders & arms aiming tactical carbine forward (+Z), dipping naturally during reload
+        val armYOff = -dropY * 1.05f - rDip * 0.14f + bob
+        setJ(JointId.SHOULDER_L, -0.22f + leanX * 0.80f, 1.40f - dropY * 1.05f + bob, crouchFwd - flinchBack * 0.6f)
+        setJ(JointId.ELBOW_L, -0.24f + leanX * 0.85f + rDip * 0.08f, 1.18f + armYOff, 0.20f + crouchFwd - rDip * 0.06f)
+        setJ(JointId.HAND_L, -0.05f + leanX * 0.90f + rDip * 0.10f, 1.24f + armYOff - rDip * 0.06f, 0.44f + crouchFwd - rDip * 0.14f)
 
-        // Hips, knees, and walking boots
-        setJ(JointId.HIP_L, -0.11f, 0.88f + bob, 0f)
-        setJ(JointId.KNEE_L, -0.12f, 0.47f + liftL * 0.6f, stride * 0.55f + 0.04f)
-        setJ(JointId.FOOT_L, -0.12f, 0.07f + liftL, stride)
+        setJ(JointId.SHOULDER_R, 0.22f + leanX * 0.80f, 1.40f - dropY * 1.05f + bob, crouchFwd - flinchBack * 0.6f)
+        setJ(JointId.ELBOW_R, 0.25f + leanX * 0.85f, 1.16f + armYOff, 0.14f + crouchFwd)
+        setJ(JointId.HAND_R, 0.08f + leanX * 0.90f, 1.22f + armYOff, 0.26f + crouchFwd - rDip * 0.04f)
 
-        setJ(JointId.HIP_R, 0.11f, 0.88f + bob, 0f)
-        setJ(JointId.KNEE_R, 0.12f, 0.47f + liftR * 0.6f, -stride * 0.55f + 0.04f)
-        setJ(JointId.FOOT_R, 0.12f, 0.07f + liftR, -stride)
+        // Hips, bent knees when crouching, and planted boots
+        setJ(JointId.HIP_L, -0.11f + leanX * 0.20f, 0.88f - dropY + bob, -c * 0.04f)
+        setJ(JointId.KNEE_L, -0.13f, 0.47f - c * 0.18f + liftL * 0.6f, stride * 0.55f + 0.05f + c * 0.22f)
+        setJ(JointId.FOOT_L, -0.13f, 0.07f + liftL, stride + c * 0.08f)
+
+        setJ(JointId.HIP_R, 0.11f + leanX * 0.20f, 0.88f - dropY + bob, -c * 0.04f)
+        setJ(JointId.KNEE_R, 0.13f, 0.47f - c * 0.26f + liftR * 0.6f, -stride * 0.55f + 0.05f - c * 0.08f)
+        setJ(JointId.FOOT_R, 0.13f, 0.07f + liftR, -stride - c * 0.22f)
     }
 
     /**

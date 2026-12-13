@@ -593,7 +593,7 @@ class BodycamRenderer(
             fadeBlack = ((deathTimer - 1.8f) / 1.0f).coerceIn(0f, 0.92f)
 
             enemySystem.update(
-                dt, playerX, deathCamY, playerZ, activeColliders,
+                dt, playerX, deathCamY, playerZ, 0f, activeColliders,
                 onEnemyFired = { _, _, _, _ -> },
                 onBodyHitFloor = { bx, bz, hs -> bloodSystem.spawnBloodPool(bx, bz, hs) },
                 onRifleClatter = { _, _ -> }
@@ -613,7 +613,7 @@ class BodycamRenderer(
 
         if (gameMode == GameModeState.SPECTATING || gameMode == GameModeState.ROUND_DEBRIEF) {
             enemySystem.update(
-                dt, playerX, 1.5f, playerZ, activeColliders,
+                dt, playerX, 1.5f, playerZ, 0f, activeColliders,
                 onEnemyFired = { _, _, _, _ -> },
                 onBodyHitFloor = { bx, bz, hs -> bloodSystem.spawnBloodPool(bx, bz, hs) },
                 onRifleClatter = { _, _ -> }
@@ -680,6 +680,7 @@ class BodycamRenderer(
             } else closestDoor?.let { door ->
                 door.isOpen = !door.isOpen
                 soundEngine.playDoorSlide()
+                enemySystem.notifySound(door.centerX(), door.centerZ(), 12f)
             }
         }
 
@@ -811,6 +812,7 @@ class BodycamRenderer(
                 stepAccum -= 1.0f
                 soundEngine.playFootstep(currentSurface, isSprinting)
                 bodycam.onFootstep(isSprinting, crouching)
+                if (isSprinting) enemySystem.notifySound(playerX, playerZ, 11f)
             }
         }
 
@@ -843,7 +845,7 @@ class BodycamRenderer(
         exposure += (targetExposure - exposure) * min(1f, dt * 5.0f)
 
         enemySystem.update(
-            dt = dt, playerX = playerX, playerY = playerY + eyeOffset, playerZ = playerZ, colliders = activeColliders,
+            dt = dt, playerX = playerX, playerY = playerY + eyeOffset, playerZ = playerZ, playerSpeed = speed2d, colliders = activeColliders,
             onEnemyFired = { ex, ey, ez, hitPlayer ->
                 enemyFlashTimer = 0.08f
                 enemyFlashPos[0] = ex; enemyFlashPos[1] = ey; enemyFlashPos[2] = ez
@@ -932,7 +934,7 @@ class BodycamRenderer(
         bodyYaw += randYaw * 0.55f
         bodycam.onWeaponRecoil(kickMult * (if (w == WeaponType.M870) 1.75f else 1.0f))
 
-        enemySystem.alertAllNear(playerX, playerZ, 34f)
+        enemySystem.notifySound(playerX, playerZ, 34f)
 
         val baseAimYaw = bodycam.lagYaw + freeAimYaw + recoilYaw + stressSystem.tremorX
         val baseAimPitch = bodycam.lagPitch + freeAimPitch + recoilPitch * 0.65f + stressSystem.tremorY
@@ -976,6 +978,7 @@ class BodycamRenderer(
                         bloodSystem.spawnGlassShatter(b.box, dirX, dirZ)
                         val cx = (b.box.minX + b.box.maxX) * 0.5f; val cz = (b.box.minZ + b.box.maxZ) * 0.5f
                         soundEngine.playGlassShatter(gHit, computeStereoPan(cx, cz, playerX, playerZ, bodycam.lagYaw))
+                        enemySystem.notifySound(cx, cz, 22f)
                     }
                 }
             }
@@ -1004,7 +1007,7 @@ class BodycamRenderer(
                     lensBlood = min(1.0f, lensBlood + (if (enemyHit.isHeadshot) 0.52f else 0.28f) * settings.damageFxIntensity)
                 }
 
-                val killed = enemySystem.applyHit(enemyHit, dirX, dirY, dirZ, w.baseDamage, w.ragdollImpulse)
+                val killed = enemySystem.applyHit(enemyHit, dirX, dirY, dirZ, w.baseDamage, w.ragdollImpulse, playerX, playerZ)
                 if (killed) { kills++; stressSystem.onCloseRangeKill(enemyHit.dist) }
             } else if (wallHit != null && p < 3) {
                 val wx = originX + dirX * wallHit.dist; val wy = originY + dirY * wallHit.dist; val wz = originZ + dirZ * wallHit.dist
@@ -1327,6 +1330,10 @@ class BodycamRenderer(
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, r.px[JointId.HAND_R], r.py[JointId.HAND_R] + 0.04f, r.pz[JointId.HAND_R])
                 Matrix.rotateM(modelMatrix, 0, e.yaw * RAD2DEG, 0f, 1f, 0f)
+                if (e.state == AiState.RELOAD) {
+                    Matrix.rotateM(modelMatrix, 0, 32f, 1f, 0f, 0f)
+                    Matrix.rotateM(modelMatrix, 0, -24f, 0f, 0f, 1f)
+                }
                 setModelUniforms(modelMatrix)
                 bindMaterial(matWeapon!!, 1f, 1f, 1f, metallic = 0.65f, normalStr = 0.5f)
                 enemyMeshes.rifleMetalMesh.draw()
@@ -1464,7 +1471,7 @@ class BodycamRenderer(
         bindMaterial(matPolymer!!, 1f, 1f, 1f, metallic = 0.12f, normalStr = 0.35f)
         wSet.polymerMesh.draw()
 
-        // Weapon-specific accent material (FDE PEQ-15 on MK18, Wood handguard on AK-105, Red shells on M870)
+        // Weapon-specific accent material (FDE rail covers on MK18, Wood handguard on AK-105, Red shells on M870)
         when (currentWeapon) {
             WeaponType.MK18 -> bindMaterial(matTacticalGear!!, 1.15f, 1.02f, 0.80f, metallic = 0.10f, normalStr = 0.4f)
             WeaponType.AK105 -> bindMaterial(matWood!!, 1.0f, 1.0f, 1.0f, metallic = 0.05f, normalStr = 0.6f)
@@ -1542,18 +1549,6 @@ class BodycamRenderer(
 
         GLES30.glBindVertexArray(lineVao)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, lineVbo)
-
-        if (gameMode == GameModeState.PLAYING && reloadTimer <= 0f && magCheckTimer <= 0f && sprintBlend < 0.4f) {
-            var laserDist = 28f
-            for (c in activeColliders) {
-                val d = c.rayIntersect(ox, oy, oz, dx, dy, dz, laserDist)
-                if (d != null && d < laserDist) laserDist = d
-            }
-            val eHit = enemySystem.raycastAll(ox, oy, oz, dx, dy, dz, laserDist)
-            if (eHit != null && eHit.dist < laserDist) laserDist = eHit.dist
-            GLES30.glUniform4f(uLoc(unlitProgram, "uColor"), 0.14f, 0.96f, 0.34f, 0.28f)
-            drawLineSegment(floatArrayOf(ox, oy, oz, ox + dx * laserDist, oy + dy * laserDist, oz + dz * laserDist))
-        }
 
         for (tr in tracers) {
             if (tr.isEnemy) GLES30.glUniform4f(uLoc(unlitProgram, "uColor"), 1.0f, 0.45f, 0.15f, 0.85f)
