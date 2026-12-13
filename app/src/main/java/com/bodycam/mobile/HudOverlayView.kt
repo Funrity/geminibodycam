@@ -365,7 +365,7 @@ class HudOverlayView(
 
         val leftX = 34f * density
         canvas.drawText("BODYCAM", leftX, 58f * density, titlePaint)
-        canvas.drawText("TACTICAL UNIT 14 // BUILD 6.0 // TACTICAL AI + GLB", leftX, 76f * density, subTextPaint)
+        canvas.drawText("TACTICAL UNIT 14 // BUILD 7.0 // 26 MAPS", leftX, 76f * density, subTextPaint)
         canvas.drawText(
             "SECTORS CLEARED: ${settings.completedCount()} / ${MapId.values().size}   KIA: ${settings.totalKills}",
             leftX, 94f * density, subTextPaint
@@ -428,6 +428,11 @@ class HudOverlayView(
             px + 18f * density, py + 42f * density, subTextPaint
         )
 
+        val unlockLbl = if (settings.unlockAllMaps) "ALL: ON" else "ALL: OFF"
+        addMenuButton(canvas, px + pw - 196f * density, py + 10f * density, 96f * density, 28f * density, unlockLbl, accent = settings.unlockAllMaps) {
+            settings.unlockAllMaps = !settings.unlockAllMaps
+            settings.save()
+        }
         addMenuButton(canvas, px + pw - 92f * density, py + 10f * density, 78f * density, 28f * density, "BACK") {
             activeScreen = UiOverlayScreen.NONE
         }

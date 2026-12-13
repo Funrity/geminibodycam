@@ -54,7 +54,8 @@ class GameSettings(context: Context) {
     @Volatile var ambienceVolume: Float = 0.65f
 
     @Volatile var unlockedMapIndex: Int = 0
-    @Volatile var completedMapsMask: Int = 0
+    @Volatile var completedMapsMask: Long = 0L
+    @Volatile var unlockAllMaps: Boolean = false
     @Volatile var totalKills: Int = 0
 
     private val btnNx = FloatArray(HudButtonId.values().size)
@@ -102,13 +103,13 @@ class GameSettings(context: Context) {
         else -> 512
     }
 
-    fun isMapUnlocked(mapId: MapId): Boolean = mapId.ordinal <= unlockedMapIndex
+    fun isMapUnlocked(mapId: MapId): Boolean = unlockAllMaps || mapId.ordinal <= unlockedMapIndex
 
-    fun isMapCompleted(mapId: MapId): Boolean = (completedMapsMask and (1 shl mapId.ordinal)) != 0
+    fun isMapCompleted(mapId: MapId): Boolean = (completedMapsMask and (1L shl mapId.ordinal)) != 0L
 
     fun markMapCompleted(mapId: MapId, killsEarned: Int): Boolean {
         val oldUnlocked = unlockedMapIndex
-        completedMapsMask = completedMapsMask or (1 shl mapId.ordinal)
+        completedMapsMask = completedMapsMask or (1L shl mapId.ordinal)
         totalKills += killsEarned
         val nextIdx = (mapId.ordinal + 1).coerceAtMost(MapId.values().size - 1)
         if (nextIdx > unlockedMapIndex) {
@@ -149,7 +150,8 @@ class GameSettings(context: Context) {
         ambienceVolume = prefs.getFloat("vol_amb", 0.65f).coerceIn(0f, 1f)
 
         unlockedMapIndex = prefs.getInt("unlocked_map", 0).coerceIn(0, MapId.values().size - 1)
-        completedMapsMask = prefs.getInt("completed_mask", 0)
+        completedMapsMask = prefs.getLong("completed_mask_64", prefs.getInt("completed_mask", 0).toLong())
+        unlockAllMaps = prefs.getBoolean("unlock_all_maps", false)
         totalKills = prefs.getInt("total_kills", 0)
 
         for (b in HudButtonId.values()) {
@@ -180,7 +182,8 @@ class GameSettings(context: Context) {
         e.putFloat("vol_amb", ambienceVolume)
 
         e.putInt("unlocked_map", unlockedMapIndex)
-        e.putInt("completed_mask", completedMapsMask)
+        e.putLong("completed_mask_64", completedMapsMask)
+        e.putBoolean("unlock_all_maps", unlockAllMaps)
         e.putInt("total_kills", totalKills)
 
         for (b in HudButtonId.values()) {

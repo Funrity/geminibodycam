@@ -24,7 +24,24 @@ enum class MapId(
     METRO("METRO", "08 // METRO STATION", "VAULTED TUNNELS, STALLED TRAIN & SERVICE HALL", FactionKit.NIGHT_OPS, FactionKit.CBRN_HAZMAT),
     FREIGHTER("FREIGHTER", "09 // CARGO FREIGHTER", "CONTAINER DECK, BRIDGE CATWALK & NIGHT RAIN", FactionKit.PMC_CONTRACTOR, FactionKit.NIGHT_OPS),
     BUNKER("BUNKER", "10 // DEEP BUNKER", "BLAST CORRIDORS, REACTOR HALL & COMMAND", FactionKit.CBRN_HAZMAT, FactionKit.SWAT_HEAVY),
-    CONSTRUCTION("HIGH-RISE", "11 // HIGH-RISE SITE", "EXPOSED CONCRETE SKELETON & SCAFFOLD RAMPS", FactionKit.MILITIA_WOODLAND, FactionKit.PMC_CONTRACTOR);
+    CONSTRUCTION("HIGH-RISE", "11 // HIGH-RISE SITE", "EXPOSED CONCRETE SKELETON & SCAFFOLD RAMPS", FactionKit.MILITIA_WOODLAND, FactionKit.PMC_CONTRACTOR),
+
+    // --- 15 NEW TACTICAL MAPS (12..26) ---
+    PRISON("PRISON", "12 // MAX-SEC PRISON", "CELLBLOCK TIERS, WATCH BRIDGE & LOCKDOWN", FactionKit.SWAT_HEAVY, FactionKit.SCAVENGER),
+    AIRPORT("AIRPORT", "13 // CARGO TERMINAL", "CONCOURSE, BAGGAGE BAYS & GLASS GATES", FactionKit.SWAT_HEAVY, FactionKit.PMC_CONTRACTOR),
+    MALL("MALL", "14 // DEAD SHOPPING MALL", "TWO-LEVEL ATRIUM, SHOPS & BALCONY", FactionKit.SCAVENGER, FactionKit.NIGHT_OPS),
+    TRAIN_YARD("RAIL YARD", "15 // NIGHT RAIL YARD", "FREIGHT CARS, SWITCH SHED & RAINY TRACKS", FactionKit.MILITIA_WOODLAND, FactionKit.SCAVENGER),
+    OIL_RIG("OIL RIG", "16 // OFFSHORE OIL RIG", "STEEL DECKS, SEPARATORS & STORM RAIN", FactionKit.PMC_CONTRACTOR, FactionKit.NIGHT_OPS),
+    POLICE_HQ("PRECINCT", "17 // POLICE PRECINCT", "BULLPEN, HOLDING CELLS & ARMORY VAULT", FactionKit.SWAT_HEAVY, FactionKit.NIGHT_OPS),
+    POWER_PLANT("POWER PLANT", "18 // TURBINE HALL", "GENERATOR CORES, GALLERY & CATWALKS", FactionKit.CBRN_HAZMAT, FactionKit.PMC_CONTRACTOR),
+    SEWER("SEWERS", "19 // FLOODED SEWERS", "DRAINAGE CHANNELS, PIPES & SLUICE GATES", FactionKit.CBRN_HAZMAT, FactionKit.SCAVENGER),
+    BANK_VAULT("BANK", "20 // CENTRAL BANK", "ATRIUM COLUMNS, TELLER GLASS & VAULT", FactionKit.SWAT_HEAVY, FactionKit.PMC_CONTRACTOR),
+    HOTEL("HOTEL", "21 // ABANDONED HOTEL", "GRAND LOBBY, GUEST SUITES & MEZZANINE", FactionKit.PMC_CONTRACTOR, FactionKit.SCAVENGER),
+    MILITARY_BASE("AIRFIELD", "22 // AIRFIELD HANGAR", "TWIN HANGARS, CHECKPOINT & TARMAC", FactionKit.MILITIA_WOODLAND, FactionKit.SWAT_HEAVY),
+    PHARMA_LAB("BIOLAB", "23 // BIOLAB FACILITY", "CLEANROOMS, QUARANTINE GLASS & AIRLOCKS", FactionKit.CBRN_HAZMAT, FactionKit.NIGHT_OPS),
+    NIGHTCLUB("CLUB", "24 // UNDERGROUND CLUB", "MAIN FLOOR, VIP BALCONY & BACKSTAGE", FactionKit.NIGHT_OPS, FactionKit.PMC_CONTRACTOR),
+    SHIPYARD("SHIPYARD", "25 // DRYDOCK SHIPYARD", "CRANE PILLARS, HULL BLOCKS & DOCK RAIN", FactionKit.PMC_CONTRACTOR, FactionKit.MILITIA_WOODLAND),
+    DATA_CENTER("SERVERS", "26 // BLACKSITE SERVERS", "RACK AISLES, COOLING HALL & CORE", FactionKit.NIGHT_OPS, FactionKit.SWAT_HEAVY);
 
     fun next(): MapId {
         val all = values()
@@ -141,15 +158,30 @@ object LevelBuilder {
         MapId.FREIGHTER -> buildCargoFreighter()
         MapId.BUNKER -> buildDeepBunker()
         MapId.CONSTRUCTION -> buildHighRiseConstruction()
+        MapId.PRISON -> ExtraLevels.buildPrison()
+        MapId.AIRPORT -> ExtraLevels.buildAirportTerminal()
+        MapId.MALL -> ExtraLevels.buildShoppingMall()
+        MapId.TRAIN_YARD -> ExtraLevels.buildNightTrainYard()
+        MapId.OIL_RIG -> ExtraLevels.buildOffshoreOilRig()
+        MapId.POLICE_HQ -> ExtraLevels.buildPolicePrecinct()
+        MapId.POWER_PLANT -> ExtraLevels.buildPowerPlant()
+        MapId.SEWER -> ExtraLevels.buildFloodedSewers()
+        MapId.BANK_VAULT -> ExtraLevels.buildCentralBank()
+        MapId.HOTEL -> ExtraLevels.buildAbandonedHotel()
+        MapId.MILITARY_BASE -> ExtraLevels.buildAirfieldHangar()
+        MapId.PHARMA_LAB -> ExtraLevels.buildBiolabFacility()
+        MapId.NIGHTCLUB -> ExtraLevels.buildUndergroundClub()
+        MapId.SHIPYARD -> ExtraLevels.buildDrydockShipyard()
+        MapId.DATA_CENTER -> ExtraLevels.buildBlacksiteServers()
     }
 
-    private fun buildUnitCubeMesh(): MeshBuffer {
+    internal fun buildUnitCubeMesh(): MeshBuffer {
         val acc = MeshAccumulator()
         acc.addBox(-1f, 0f, -1f, 1f, 1f, 1f, 0.5f)
         return acc.build()
     }
 
-    private class BuilderCtx(val halfX: Float, val halfZ: Float, val ceilH: Float, val indoor: Boolean) {
+    internal class BuilderCtx(val halfX: Float, val halfZ: Float, val ceilH: Float, val indoor: Boolean) {
         val floor = MeshAccumulator()
         val walls = MeshAccumulator()
         val metal = MeshAccumulator()
@@ -236,6 +268,21 @@ object LevelBuilder {
 
         fun debris(cx: Float, cz: Float) {
             walls.addDebrisCluster(cx, 0f, cz)
+        }
+
+        fun addStairsX(z0: Float, z1: Float, xLow: Float, xHigh: Float, yHigh: Float, surf: SurfaceType = SurfaceType.METAL) {
+            val steps = 8
+            for (s in 0 until steps) {
+                val t0 = s / steps.toFloat(); val t1 = (s + 1) / steps.toFloat()
+                val xa = xLow + (xHigh - xLow) * t0
+                val xb = xLow + (xHigh - xLow) * t1
+                val yTop = yHigh * t1
+                if (surf == SurfaceType.METAL) metalBox(minOf(xa, xb), 0f, z0, maxOf(xa, xb), yTop, z1, col = false)
+                else wallBox(minOf(xa, xb), 0f, z0, maxOf(xa, xb), yTop, z1, col = false)
+            }
+            val yAtMinX = if (xHigh < xLow) yHigh else 0f
+            val yAtMaxX = if (xHigh < xLow) 0f else yHigh
+            zones.add(FloorZone(minOf(xLow, xHigh), maxOf(xLow, xHigh), z0, z1, yAtMinX, yAtMaxX, rampAxis = 1, surface = surf))
         }
 
         fun addStairsZ(x0: Float, x1: Float, zLow: Float, zHigh: Float, yHigh: Float, surf: SurfaceType = SurfaceType.METAL) {

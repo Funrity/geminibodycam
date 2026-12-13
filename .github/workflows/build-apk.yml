@@ -1,4 +1,4 @@
-name: Build BodycamMobile v6.0 (Tactical AI & GLB) APK
+name: Build BodycamMobile v7.0 (26 Maps) APK
 
 on:
   push:
@@ -36,12 +36,12 @@ jobs:
       - name: Prepare APK artifact
         run: |
           mkdir -p release_out
-          cp app/build/outputs/apk/debug/app-debug.apk release_out/BodycamMobile-v6.0.apk
-          ls -lh release_out/BodycamMobile-v6.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk release_out/BodycamMobile-v7.0.apk
+          ls -lh release_out/BodycamMobile-v7.0.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BodycamMobile-v6-APK
-          path: release_out/BodycamMobile-v6.0.apk
+          name: BodycamMobile-v7-APK
+          path: release_out/BodycamMobile-v7.0.apk
           retention-days: 30
