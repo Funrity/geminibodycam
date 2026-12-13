@@ -52,14 +52,21 @@ uniform float uMuzzleIntensity;
 uniform vec3 uEnemyFlashPos;
 uniform float uEnemyFlashIntensity;
 
-uniform vec3 uLightPos[4];
-uniform vec3 uLightColor[4];
+uniform vec3 uLightPos[6];
+uniform vec3 uLightColor[6];
+uniform int uLightCount;
+
+uniform vec3 uSkyColor;
+uniform vec3 uGroundColor;
+uniform vec3 uFogColor;
+uniform float uCeilHeight;
 
 uniform vec3 uTint;
 uniform float uMetallic;
 uniform float uEmissive;
 uniform float uNormalStrength;
 uniform float uFogDensity;
+uniform float uAlpha;
 
 out vec4 fragColor;
 
@@ -107,15 +114,17 @@ vec3 evalPBR(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float roughness
 void main() {
     vec3 albedo = texture(uAlbedoMap, vTexCoord).rgb * uTint;
     float roughSample = texture(uRoughMap, vTexCoord).r;
-    float roughness = clamp(roughSample, 0.08, 0.96);
+    float roughness = clamp(roughSample, 0.07, 0.96);
 
     if (uEmissive > 0.5) {
-        fragColor = vec4(albedo * uEmissive, 1.0);
+        fragColor = vec4(albedo * uEmissive, uAlpha);
         return;
     }
 
     vec3 Nbase = normalize(vNormal);
-    vec3 T = normalize(vTangent - dot(vTangent, Nbase) * Nbase);
+    vec3 T = vTangent - dot(vTangent, Nbase) * Nbase;
+    float tLen = length(T);
+    T = (tLen > 0.001) ? (T / tLen) : normalize(abs(Nbase.y) < 0.9 ? cross(vec3(0.0, 1.0, 0.0), Nbase) : cross(vec3(1.0, 0.0, 0.0), Nbase));
     vec3 B = cross(Nbase, T);
     vec3 mapN = texture(uNormalMap, vTexCoord).xyz * 2.0 - 1.0;
     mapN.xy *= uNormalStrength;
@@ -123,28 +132,27 @@ void main() {
 
     vec3 V = normalize(uCamPos - vWorldPos);
 
-    float heightAO = smoothstep(0.0, 0.45, vWorldPos.y) * 0.35 + 0.65;
-    float ceilAO = smoothstep(4.6, 3.8, vWorldPos.y) * 0.25 + 0.75;
+    float heightAO = smoothstep(0.0, 0.42, vWorldPos.y) * 0.34 + 0.66;
+    float ceilAO = (uCeilHeight > 0.5) ? (smoothstep(uCeilHeight, uCeilHeight - 0.85, vWorldPos.y) * 0.24 + 0.76) : 1.0;
     float ao = heightAO * ceilAO;
 
-    vec3 skyColor = vec3(0.11, 0.13, 0.16);
-    vec3 groundColor = vec3(0.045, 0.048, 0.052);
-    vec3 ambient = mix(groundColor, skyColor, N.y * 0.5 + 0.5) * albedo * ao * 1.15;
+    vec3 ambient = mix(uGroundColor, uSkyColor, N.y * 0.5 + 0.5) * albedo * ao * 1.15;
 
-    float wetness = smoothstep(0.45, 0.12, roughness) * max(N.y, 0.0);
+    float wetness = smoothstep(0.45, 0.10, roughness) * max(N.y, 0.0);
     vec3 R = reflect(-V, N);
     float skyMask = smoothstep(-0.1, 0.7, R.y);
     float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-    ambient += skyColor * wetness * (0.25 + 0.75 * fres) * (0.6 + 1.4 * skyMask);
+    ambient += uSkyColor * wetness * (0.28 + 0.72 * fres) * (0.65 + 1.45 * skyMask);
 
     vec3 Lo = vec3(0.0);
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 6; i++) {
+        if (i >= uLightCount) break;
         vec3 toLight = uLightPos[i] - vWorldPos;
         float dist = length(toLight);
         vec3 L = toLight / max(dist, 0.001);
-        float downSpot = smoothstep(-0.15, 0.65, -L.y);
-        float atten = (1.0 / (1.0 + 0.08 * dist + 0.025 * dist * dist)) * (0.35 + 0.65 * downSpot);
+        float downSpot = smoothstep(-0.20, 0.65, -L.y);
+        float atten = (1.0 / (1.0 + 0.075 * dist + 0.022 * dist * dist)) * (0.35 + 0.65 * downSpot);
         Lo += evalPBR(N, V, L, uLightColor[i] * atten, albedo, roughness, uMetallic);
     }
 
@@ -154,10 +162,10 @@ void main() {
         vec3 L = toFlash / max(fDist, 0.001);
         float theta = dot(-L, normalize(uFlashDir));
         float hotspot = smoothstep(0.86, 0.965, theta);
-        float spill = smoothstep(0.62, 0.90, theta) * 0.42;
+        float spill = smoothstep(0.60, 0.90, theta) * 0.44;
         float cone = clamp(hotspot + spill, 0.0, 1.25);
-        float atten = 1.0 / (1.0 + 0.07 * fDist + 0.018 * fDist * fDist);
-        vec3 flashColor = vec3(1.0, 0.97, 0.90) * 6.8 * cone * atten;
+        float atten = 1.0 / (1.0 + 0.065 * fDist + 0.017 * fDist * fDist);
+        vec3 flashColor = vec3(1.0, 0.97, 0.90) * 7.0 * cone * atten;
         Lo += evalPBR(N, V, L, flashColor, albedo, roughness, uMetallic);
     }
 
@@ -183,10 +191,130 @@ void main() {
 
     float viewDist = length(uCamPos - vWorldPos);
     float fogFactor = 1.0 - exp(-pow(viewDist * uFogDensity, 1.35));
-    vec3 fogColor = vec3(0.055, 0.062, 0.070);
-    color = mix(color, fogColor, clamp(fogFactor, 0.0, 0.92));
+    color = mix(color, uFogColor, clamp(fogFactor, 0.0, 0.93));
 
-    fragColor = vec4(color, 1.0);
+    fragColor = vec4(color, uAlpha);
+}
+"""
+
+    const val BLOOD_DECAL_VERTEX = """#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aTexCoord;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+
+out vec3 vWorldPos;
+out vec3 vNormal;
+out vec2 vUv;
+
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vNormal = normalize(mat3(uModel) * aNormal);
+    vUv = aTexCoord;
+    gl_Position = uViewProj * wp;
+}
+"""
+
+    const val BLOOD_DECAL_FRAGMENT = """#version 300 es
+precision highp float;
+
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec2 vUv;
+
+uniform sampler2D uBloodTex;
+uniform vec3 uCamPos;
+uniform vec3 uFlashPos;
+uniform vec3 uFlashDir;
+uniform float uFlashEnabled;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform float uWetness;
+uniform float uOpacity;
+
+out vec4 fragColor;
+
+void main() {
+    vec4 samp = texture(uBloodTex, vUv);
+    float mask = samp.a * uOpacity;
+    if (mask < 0.04) discard;
+
+    // Deep arterial-to-venous dark crimson gradient (thicker center = darker)
+    float thickness = samp.r;
+    vec3 darkCore = vec3(0.065, 0.003, 0.004);
+    vec3 edgeRed = vec3(0.24, 0.012, 0.014);
+    vec3 albedo = mix(edgeRed, darkCore, thickness);
+
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(uCamPos - vWorldPos);
+
+    // Subtle overhead ambient + specular liquid sheen
+    vec3 color = albedo * 0.65;
+    vec3 upL = normalize(vec3(0.15, 1.0, 0.1));
+    vec3 upH = normalize(V + upL);
+    float upSpec = pow(max(dot(N, upH), 0.0), 48.0) * 0.28 * uWetness;
+    color += vec3(0.35, 0.14, 0.14) * upSpec;
+
+    // Crisp glossy specular glint from weapon flashlight on fresh blood!
+    if (uFlashEnabled > 0.5) {
+        vec3 toF = uFlashPos - vWorldPos;
+        float dist = length(toF);
+        vec3 L = toF / max(dist, 0.001);
+        float theta = dot(-L, normalize(uFlashDir));
+        float cone = clamp(smoothstep(0.62, 0.94, theta), 0.0, 1.0);
+        float atten = 1.0 / (1.0 + 0.07 * dist + 0.02 * dist * dist);
+        float NdotL = max(dot(N, L), 0.0);
+        vec3 H = normalize(V + L);
+        float spec = pow(max(dot(N, H), 0.0), mix(24.0, 96.0, uWetness)) * (0.45 + 0.85 * uWetness);
+        color += (albedo * 3.8 * NdotL + vec3(0.95, 0.72, 0.72) * spec) * cone * atten;
+    }
+
+    float viewDist = length(uCamPos - vWorldPos);
+    float fogFactor = 1.0 - exp(-pow(viewDist * uFogDensity, 1.35));
+    color = mix(color, uFogColor, clamp(fogFactor, 0.0, 0.92));
+
+    fragColor = vec4(color, clamp(mask, 0.0, 0.95));
+}
+"""
+
+    const val PARTICLE_VERTEX = """#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec4 aColor;
+layout(location = 2) in float aSize;
+
+uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+
+out vec4 vColor;
+
+void main() {
+    vColor = aColor;
+    vec4 clip = uViewProj * vec4(aPos, 1.0);
+    gl_Position = clip;
+    float dist = max(0.35, length(uCamPos - aPos));
+    gl_PointSize = clamp((aSize * 260.0) / dist, 2.0, 56.0);
+}
+"""
+
+    const val PARTICLE_FRAGMENT = """#version 300 es
+precision highp float;
+
+in vec4 vColor;
+out vec4 fragColor;
+
+void main() {
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float d2 = dot(p, p);
+    if (d2 > 0.25) discard;
+    float soft = smoothstep(0.25, 0.04, d2);
+    fragColor = vec4(vColor.rgb, vColor.a * soft);
 }
 """
 
@@ -237,6 +365,7 @@ uniform sampler2D uSceneTex;
 uniform float uTime;
 uniform float uExposure;
 uniform float uDamage;
+uniform float uLensBlood;
 uniform float uDistortion;
 uniform vec2 uTexelSize;
 
@@ -257,6 +386,12 @@ float hash12(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+float lensDrop(vec2 uv, vec2 center, float radius) {
+    vec2 d = (uv - center) * vec2(1.75, 1.0);
+    float dist = length(d);
+    return smoothstep(radius, radius * 0.35, dist);
+}
+
 void main() {
     vec2 centered = vUv - 0.5;
     float r2 = dot(centered, centered);
@@ -268,9 +403,22 @@ void main() {
         return;
     }
 
+    // Subtle refraction from blood droplets stuck on the bodycam glass
+    float dropMask = 0.0;
+    if (uLensBlood > 0.02) {
+        dropMask += lensDrop(vUv, vec2(0.18, 0.78), 0.065) * 0.85;
+        dropMask += lensDrop(vUv, vec2(0.24, 0.70), 0.032) * 0.90;
+        dropMask += lensDrop(vUv, vec2(0.82, 0.24), 0.058) * 0.85;
+        dropMask += lensDrop(vUv, vec2(0.75, 0.32), 0.028) * 0.80;
+        dropMask += lensDrop(vUv, vec2(0.14, 0.28), 0.048) * 0.75;
+        dropMask += lensDrop(vUv, vec2(0.86, 0.74), 0.044) * 0.75;
+        dropMask = clamp(dropMask * uLensBlood, 0.0, 0.9);
+        fUv += vec2(dropMask * 0.008, -dropMask * 0.011);
+    }
+
     vec2 ab = centered * r2 * 0.022;
     float r = texture(uSceneTex, clamp(fUv + ab, 0.001, 0.999)).r;
-    float g = texture(uSceneTex, fUv).g;
+    float g = texture(uSceneTex, clamp(fUv, 0.001, 0.999)).g;
     float b = texture(uSceneTex, clamp(fUv - ab, 0.001, 0.999)).b;
     vec3 col = vec3(r, g, b);
 
@@ -289,12 +437,17 @@ void main() {
     col = acesToneMap(col);
 
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    col = mix(vec3(luma), col, 0.78);
+    col = mix(vec3(luma), col, 0.80);
     col *= vec3(0.96, 1.01, 1.03);
     col = pow(max(col, vec3(0.0)), vec3(0.95));
 
+    // Apply dark wet crimson tint on lens droplets
+    if (dropMask > 0.01) {
+        col = mix(col, vec3(0.22, 0.008, 0.01), dropMask * 0.78);
+    }
+
     float n = hash12(vUv * 950.0 + fract(uTime * 19.3) * 173.0) - 0.5;
-    float shadowNoise = mix(0.075, 0.022, clamp(luma * 1.8, 0.0, 1.0));
+    float shadowNoise = mix(0.072, 0.020, clamp(luma * 1.8, 0.0, 1.0));
     col += vec3(n * shadowNoise);
 
     float vig = smoothstep(0.78, 0.18, r2);
@@ -302,10 +455,10 @@ void main() {
 
     if (uDamage > 0.01) {
         float edgeMask = smoothstep(0.08, 0.45, r2);
-        col = mix(col, vec3(0.48, 0.02, 0.02), clamp(edgeMask * uDamage * 0.85, 0.0, 0.85));
+        col = mix(col, vec3(0.45, 0.015, 0.015), clamp(edgeMask * uDamage * 0.85, 0.0, 0.85));
     }
 
-    float scan = sin(vUv.y * 720.0) * 0.008;
+    float scan = sin(vUv.y * 720.0) * 0.007;
     col -= scan;
 
     fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);

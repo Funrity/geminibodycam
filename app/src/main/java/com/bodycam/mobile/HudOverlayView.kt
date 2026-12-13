@@ -24,14 +24,14 @@ class HudOverlayView(
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(232, 236, 240, 244)
         typeface = Typeface.MONOSPACE
-        textSize = 12.5f * density
+        textSize = 12.2f * density
         setShadowLayer(3f, 1f, 1f, Color.argb(200, 0, 0, 0))
     }
 
     private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(190, 200, 208, 216)
+        color = Color.argb(195, 200, 208, 216)
         typeface = Typeface.MONOSPACE
-        textSize = 10.5f * density
+        textSize = 10.2f * density
         setShadowLayer(2f, 1f, 1f, Color.argb(180, 0, 0, 0))
     }
 
@@ -41,7 +41,7 @@ class HudOverlayView(
     }
 
     private val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(105, 8, 10, 14)
+        color = Color.argb(108, 8, 10, 14)
         style = Paint.Style.FILL
     }
 
@@ -51,7 +51,7 @@ class HudOverlayView(
     }
 
     private val btnActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(120, 180, 192, 206)
+        color = Color.argb(122, 180, 192, 206)
         style = Paint.Style.FILL
     }
 
@@ -62,22 +62,22 @@ class HudOverlayView(
     }
 
     private val btnLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(225, 235, 240, 245)
+        color = Color.argb(228, 235, 240, 245)
         typeface = Typeface.MONOSPACE
-        textSize = 11f * density
+        textSize = 10.5f * density
         textAlign = Paint.Align.CENTER
     }
 
     private val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(240, 238, 242, 246)
         typeface = Typeface.MONOSPACE
-        textSize = 22f * density
+        textSize = 21f * density
         textAlign = Paint.Align.CENTER
     }
 
     private val hitMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(220, 240, 240, 240)
-        strokeWidth = 2.0f * density
+        color = Color.argb(225, 240, 240, 240)
+        strokeWidth = 2.2f * density
     }
 
     private var movePointerId = -1
@@ -97,7 +97,9 @@ class HudOverlayView(
     private var flashCx = 0f; private var flashCy = 0f
     private var crouchCx = 0f; private var crouchCy = 0f
     private var gyroCx = 0f; private var gyroCy = 0f
+    private val mapBtnRect = RectF()
     private val restartRect = RectF()
+    private val nextMapModalRect = RectF()
     private val boxRect = RectF()
 
     private val hudTicker = object : Runnable {
@@ -119,31 +121,45 @@ class HudOverlayView(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         fireR = 40f * density
-        smallR = 25f * density
+        smallR = 24f * density
 
-        val marginR = 26f * density
-        val marginB = 26f * density
+        val marginR = 24f * density
+        val marginB = 24f * density
 
         fireCx = w - marginR - fireR
         fireCy = h - marginB - fireR - 14f * density
 
-        reloadCx = fireCx - fireR - smallR - 18f * density
+        reloadCx = fireCx - fireR - smallR - 16f * density
         reloadCy = fireCy + 16f * density
 
-        crouchCx = fireCx - fireR - smallR - 18f * density
-        crouchCy = fireCy - 46f * density
+        crouchCx = fireCx - fireR - smallR - 16f * density
+        crouchCy = fireCy - 44f * density
 
         flashCx = fireCx + 4f * density
-        flashCy = fireCy - fireR - smallR - 18f * density
+        flashCy = fireCy - fireR - smallR - 16f * density
 
-        gyroCx = flashCx - smallR * 2.4f
+        gyroCx = flashCx - smallR * 2.35f
         gyroCy = flashCy
 
+        // Top-center subtle tactical sector switcher button
+        mapBtnRect.set(
+            w * 0.5f - 68f * density,
+            14f * density,
+            w * 0.5f + 68f * density,
+            42f * density
+        )
+
         restartRect.set(
-            w * 0.5f - 115f * density,
+            w * 0.5f - 145f * density,
             h * 0.5f + 22f * density,
-            w * 0.5f + 115f * density,
-            h * 0.5f + 72f * density
+            w * 0.5f - 6f * density,
+            h * 0.5f + 70f * density
+        )
+        nextMapModalRect.set(
+            w * 0.5f + 6f * density,
+            h * 0.5f + 22f * density,
+            w * 0.5f + 145f * density,
+            h * 0.5f + 70f * density
         )
     }
 
@@ -152,53 +168,67 @@ class HudOverlayView(
         val st = renderer.hudState
         val w = width.toFloat()
         val h = height.toFloat()
-        val pad = 16f * density
+        val pad = 14f * density
 
-        val axW = 248f * density
-        val axH = 54f * density
+        // 1. Top-Right: AXON BODY 4 Timestamp, Sector & FPS
+        val axW = 258f * density
+        val axH = 62f * density
         boxRect.set(w - axW - pad, pad, w - pad, pad + axH)
         canvas.drawRoundRect(boxRect, 4f * density, 4f * density, panelPaint)
 
         val blinkOn = (System.currentTimeMillis() / 550L) % 2L == 0L
         if (blinkOn) {
-            canvas.drawCircle(boxRect.left + 14f * density, boxRect.top + 16f * density, 4.5f * density, recDotPaint)
+            canvas.drawCircle(boxRect.left + 13f * density, boxRect.top + 15f * density, 4.3f * density, recDotPaint)
         }
         val ts = dateFmt.format(Date())
-        canvas.drawText("REC  $ts", boxRect.left + 26f * density, boxRect.top + 20f * density, textPaint)
-        canvas.drawText("AXON BODY 4 // X6039B41C", boxRect.left + 10f * density, boxRect.top + 36f * density, subTextPaint)
-        canvas.drawText("UNIT 14-ALPHA   ${st.fps} FPS", boxRect.left + 10f * density, boxRect.top + 49f * density, subTextPaint)
+        canvas.drawText("REC  $ts", boxRect.left + 25f * density, boxRect.top + 19f * density, textPaint)
+        canvas.drawText("AXON BODY 4 // X6039B41C", boxRect.left + 10f * density, boxRect.top + 35f * density, subTextPaint)
+        canvas.drawText("${st.mapId.displayName}  ${st.fps}FPS", boxRect.left + 10f * density, boxRect.top + 51f * density, subTextPaint)
 
-        val statusW = 190f * density
-        val statusH = 54f * density
+        // 2. Top-Left: Tactical Status
+        val statusW = 194f * density
+        val statusH = 56f * density
         boxRect.set(pad, pad, pad + statusW, pad + statusH)
         canvas.drawRoundRect(boxRect, 4f * density, 4f * density, panelPaint)
 
         val ammoLabel = if (st.reloading) "RELOADING..." else "MAG  ${st.ammo} / ${st.reserveAmmo}"
         canvas.drawText("HP   ${st.health}%   SWEEP ${st.wave}", boxRect.left + 10f * density, boxRect.top + 19f * density, textPaint)
         canvas.drawText(ammoLabel, boxRect.left + 10f * density, boxRect.top + 35f * density, subTextPaint)
-        canvas.drawText("HOSTILES: ${st.hostilesLeft}   KIA: ${st.kills}", boxRect.left + 10f * density, boxRect.top + 49f * density, subTextPaint)
+        canvas.drawText("HOSTILES: ${st.hostilesLeft}   KIA: ${st.kills}", boxRect.left + 10f * density, boxRect.top + 50f * density, subTextPaint)
 
+        // 3. Top-Center: Quick Map Switcher Button
+        canvas.drawRoundRect(mapBtnRect, 5f * density, 5f * density, btnFillPaint)
+        canvas.drawRoundRect(mapBtnRect, 5f * density, 5f * density, btnStrokePaint)
+        canvas.drawText("MAP: ${st.mapId.shortName} >", mapBtnRect.centerX(), mapBtnRect.centerY() + 4f * density, btnLabelPaint)
+
+        // 4. Hit Marker (Crimson on Headshot, Crisp White on Body)
         if (st.hitMarkerAlpha > 0.02f) {
-            hitMarkerPaint.alpha = (st.hitMarkerAlpha * 230).toInt().coerceIn(0, 255)
+            val alpha = (st.hitMarkerAlpha * 235).toInt().coerceIn(0, 255)
+            hitMarkerPaint.color = if (st.hitMarkerHeadshot) {
+                Color.argb(alpha, 235, 38, 38)
+            } else {
+                Color.argb(alpha, 240, 242, 245)
+            }
             val cx = w * 0.5f
             val cy = h * 0.5f
             val d1 = 6f * density
-            val d2 = 13f * density
+            val d2 = if (st.hitMarkerHeadshot) 16f * density else 13f * density
             canvas.drawLine(cx - d2, cy - d2, cx - d1, cy - d1, hitMarkerPaint)
             canvas.drawLine(cx + d2, cy - d2, cx + d1, cy - d1, hitMarkerPaint)
             canvas.drawLine(cx - d2, cy + d2, cx - d1, cy + d1, hitMarkerPaint)
             canvas.drawLine(cx + d2, cy + d2, cx + d1, cy + d1, hitMarkerPaint)
         }
 
+        // 5. Touch Controls
         if (!st.isDead && !st.waveCleared) {
-            val joyX = if (movePointerId != -1) moveCenterX else 92f * density
-            val joyY = if (movePointerId != -1) moveCenterY else h - 86f * density
-            val joyR = 48f * density
+            val joyX = if (movePointerId != -1) moveCenterX else 90f * density
+            val joyY = if (movePointerId != -1) moveCenterY else h - 84f * density
+            val joyR = 46f * density
             canvas.drawCircle(joyX, joyY, joyR, btnFillPaint)
             canvas.drawCircle(joyX, joyY, joyR, btnStrokePaint)
             val kx = if (movePointerId != -1) moveKnobX else joyX
             val ky = if (movePointerId != -1) moveKnobY else joyY
-            canvas.drawCircle(kx, ky, 18f * density, btnActivePaint)
+            canvas.drawCircle(kx, ky, 17f * density, btnActivePaint)
 
             drawCircleButton(canvas, fireCx, fireCy, fireR, "FIRE", firePointerId != -1)
             drawCircleButton(canvas, reloadCx, reloadCy, smallR, "RLD", st.reloading)
@@ -206,7 +236,7 @@ class HudOverlayView(
             drawCircleButton(canvas, flashCx, flashCy, smallR, "LITE", st.flashlightOn)
             drawCircleButton(canvas, gyroCx, gyroCy, smallR, "GYRO", st.gyroOn)
         } else {
-            boxRect.set(w * 0.5f - 170f * density, h * 0.5f - 78f * density, w * 0.5f + 170f * density, h * 0.5f + 90f * density)
+            boxRect.set(w * 0.5f - 175f * density, h * 0.5f - 78f * density, w * 0.5f + 175f * density, h * 0.5f + 88f * density)
             canvas.drawRoundRect(boxRect, 8f * density, 8f * density, panelPaint)
             val title = if (st.isDead) "SIGNAL LOST // OFFICER DOWN" else "SECTOR CLEAR // WAVE ${st.wave}"
             canvas.drawText(title, w * 0.5f, h * 0.5f - 28f * density, bannerPaint)
@@ -214,8 +244,12 @@ class HudOverlayView(
 
             canvas.drawRoundRect(restartRect, 6f * density, 6f * density, btnActivePaint)
             canvas.drawRoundRect(restartRect, 6f * density, 6f * density, btnStrokePaint)
-            val btnTxt = if (st.isDead) "RESTART DEPLOYMENT" else "NEXT SWEEP"
+            val btnTxt = if (st.isDead) "RESTART" else "NEXT WAVE"
             canvas.drawText(btnTxt, restartRect.centerX(), restartRect.centerY() + 4f * density, btnLabelPaint)
+
+            canvas.drawRoundRect(nextMapModalRect, 6f * density, 6f * density, btnFillPaint)
+            canvas.drawRoundRect(nextMapModalRect, 6f * density, 6f * density, btnStrokePaint)
+            canvas.drawText("NEXT LOCATION", nextMapModalRect.centerX(), nextMapModalRect.centerY() + 4f * density, btnLabelPaint)
         }
     }
 
@@ -235,9 +269,16 @@ class HudOverlayView(
                 val x = event.getX(actionIndex)
                 val y = event.getY(actionIndex)
 
+                if (mapBtnRect.contains(x, y)) {
+                    renderer.requestNextMap()
+                    return true
+                }
+
                 if (st.isDead || st.waveCleared) {
                     if (restartRect.contains(x, y)) {
                         renderer.requestRestart()
+                    } else if (nextMapModalRect.contains(x, y)) {
+                        renderer.requestNextMap()
                     }
                     return true
                 }
@@ -282,7 +323,7 @@ class HudOverlayView(
                     val x = event.getX(i)
                     val y = event.getY(i)
                     if (pid == movePointerId) {
-                        val maxR = 48f * density
+                        val maxR = 46f * density
                         var dx = x - moveCenterX
                         var dy = y - moveCenterY
                         val dist = hypot(dx, dy)
