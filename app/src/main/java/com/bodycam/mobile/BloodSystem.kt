@@ -32,6 +32,7 @@ class BloodDecal(
     var currentRadius: Float,
     val targetRadius: Float,
     val growRate: Float,
+    val variant: Int, // 0=pool, 1=directional wall streak, 2=mist spatter
     var age: Float = 0f,
     val isPool: Boolean = false
 )
@@ -48,27 +49,28 @@ class BrassCasing(
 class BloodSystem {
 
     companion object {
-        private const val MAX_PARTICLES = 480
-        private const val MAX_DECALS = 160
+        private const val MAX_PARTICLES = 520
+        private const val MAX_DECALS = 190
         private const val MAX_CASINGS = 28
     }
 
     private val particles = Array(MAX_PARTICLES) { VfxParticle() }
     private var nextParticleIdx = 0
-    @Volatile var particleBudget: Int = 380
+    @Volatile var particleBudget: Int = 400
 
     val decals = ArrayList<BloodDecal>(MAX_DECALS)
     val casings = ArrayList<BrassCasing>(MAX_CASINGS)
 
     private var particleVao = 0
     private var particleVbo = 0
+    private var particleTex = 0
     private val particleFloats = FloatArray(MAX_PARTICLES * 8)
     private val particleByteBuf: ByteBuffer = ByteBuffer.allocateDirect(MAX_PARTICLES * 8 * 4)
         .order(ByteOrder.nativeOrder())
 
     private var decalVao = 0
     private var decalVbo = 0
-    private var bloodSplatterTex = 0
+    private val bloodDecalTex = IntArray(3)
     private val decalModel = FloatArray(16)
 
     private val rainX = FloatArray(140)
@@ -78,7 +80,10 @@ class BloodSystem {
     private var dustSpawnTimer = 0f
 
     fun initGL() {
-        bloodSplatterTex = ProceduralTextures.createBloodSplatterTexture()
+        for (i in 0..2) {
+            bloodDecalTex[i] = ProceduralTextures.createBloodDecalVariant(i)
+        }
+        particleTex = ProceduralTextures.createWispyParticleTexture()
 
         val pVaos = IntArray(1); val pVbos = IntArray(1)
         GLES30.glGenVertexArrays(1, pVaos, 0)
@@ -146,27 +151,27 @@ class BloodSystem {
         isHeadshot: Boolean,
         colliders: List<AABB>
     ) {
-        val dropCount = if (isHeadshot) 34 else 20
-        val mistCount = if (isHeadshot) 12 else 6
+        val dropCount = if (isHeadshot) 32 else 18
+        val mistCount = if (isHeadshot) 10 else 5
 
         for (i in 0 until dropCount) {
             val p = allocParticle()
             val forward = i < (dropCount * 3 / 4)
             val dirSign = if (forward) 1f else -0.45f
-            val speed = (if (isHeadshot) 3.8f else 2.6f) * (0.45f + Random.nextFloat() * 0.95f)
-            val spread = if (isHeadshot) 0.58f else 0.44f
+            val speed = (if (isHeadshot) 3.8f else 2.5f) * (0.45f + Random.nextFloat() * 0.95f)
+            val spread = if (isHeadshot) 0.56f else 0.42f
 
             p.x = hx + (Random.nextFloat() - 0.5f) * 0.08f
             p.y = hy + (Random.nextFloat() - 0.5f) * 0.08f
             p.z = hz + (Random.nextFloat() - 0.5f) * 0.08f
             p.vx = (bulletDx * dirSign + (Random.nextFloat() - 0.5f) * spread) * speed
-            p.vy = (bulletDy * dirSign + 0.18f + Random.nextFloat() * 0.55f) * speed
+            p.vy = (bulletDy * dirSign + 0.16f + Random.nextFloat() * 0.52f) * speed
             p.vz = (bulletDz * dirSign + (Random.nextFloat() - 0.5f) * spread) * speed
 
-            val shade = 0.72f + Random.nextFloat() * 0.35f
-            p.r = 0.28f * shade; p.g = 0.012f * shade; p.b = 0.014f * shade; p.a = 0.94f
-            p.size = (if (isHeadshot) 0.048f else 0.038f) * (0.65f + Random.nextFloat() * 0.85f)
-            p.maxLife = 0.65f + Random.nextFloat() * 0.65f
+            val shade = 0.65f + Random.nextFloat() * 0.35f
+            p.r = 0.20f * shade; p.g = 0.008f * shade; p.b = 0.010f * shade; p.a = 0.92f
+            p.size = (if (isHeadshot) 0.045f else 0.036f) * (0.65f + Random.nextFloat() * 0.85f)
+            p.maxLife = 0.60f + Random.nextFloat() * 0.60f
             p.life = p.maxLife
             p.kind = ParticleKind.BLOOD_DROP
             p.leavesDecal = (i % 3 == 0)
@@ -174,22 +179,23 @@ class BloodSystem {
 
         for (i in 0 until mistCount) {
             val p = allocParticle()
-            p.x = hx + (Random.nextFloat() - 0.5f) * 0.12f
-            p.y = hy + (Random.nextFloat() - 0.5f) * 0.12f
-            p.z = hz + (Random.nextFloat() - 0.5f) * 0.12f
-            p.vx = (bulletDx * 0.7f + (Random.nextFloat() - 0.5f) * 0.6f) * 1.1f
-            p.vy = 0.25f + Random.nextFloat() * 0.5f
-            p.vz = (bulletDz * 0.7f + (Random.nextFloat() - 0.5f) * 0.6f) * 1.1f
-            p.r = 0.24f; p.g = 0.018f; p.b = 0.020f; p.a = 0.52f
-            p.size = if (isHeadshot) 0.19f else 0.13f
-            p.maxLife = 0.42f + Random.nextFloat() * 0.25f
+            p.x = hx + (Random.nextFloat() - 0.5f) * 0.10f
+            p.y = hy + (Random.nextFloat() - 0.5f) * 0.10f
+            p.z = hz + (Random.nextFloat() - 0.5f) * 0.10f
+            p.vx = (bulletDx * 0.7f + (Random.nextFloat() - 0.5f) * 0.55f) * 1.0f
+            p.vy = 0.22f + Random.nextFloat() * 0.45f
+            p.vz = (bulletDz * 0.7f + (Random.nextFloat() - 0.5f) * 0.55f) * 1.0f
+            p.r = 0.18f; p.g = 0.010f; p.b = 0.012f; p.a = 0.42f
+            p.size = if (isHeadshot) 0.20f else 0.14f
+            p.maxLife = 0.40f + Random.nextFloat() * 0.25f
             p.life = p.maxLife
             p.kind = ParticleKind.BLOOD_MIST
             p.leavesDecal = false
         }
 
+        // Instant exit-wound directional splatter on wall/pillar behind target
         var bestHit: AABB.RayHit? = null
-        var bestDist = 3.8f
+        var bestDist = 4.2f
         for (c in colliders) {
             val hit = c.rayIntersectWithNormal(hx, hy, hz, bulletDx, bulletDy, bulletDz, bestDist)
             if (hit != null && hit.dist < bestDist) {
@@ -201,42 +207,42 @@ class BloodSystem {
             val sx = hx + bulletDx * h.dist
             val sy = hy + bulletDy * h.dist
             val sz = hz + bulletDz * h.dist
-            val r = (if (isHeadshot) 0.68f else 0.46f) * (0.85f + Random.nextFloat() * 0.35f)
-            addDecal(sx, sy, sz, h.nx, h.ny, h.nz, startR = r * 0.7f, targetR = r, growRate = 1.6f, isPool = false)
+            val r = (if (isHeadshot) 0.72f else 0.48f) * (0.85f + Random.nextFloat() * 0.35f)
+            val variant = if (Random.nextFloat() < 0.72f) 1 else 2
+            addDecal(sx, sy, sz, h.nx, h.ny, h.nz, startR = r * 0.7f, targetR = r, growRate = 1.6f, variant = variant, isPool = false)
         }
     }
 
     fun spawnBloodPool(x: Float, z: Float, isHeadshot: Boolean) {
-        val targetR = (if (isHeadshot) 0.92f else 0.72f) * (0.85f + Random.nextFloat() * 0.3f)
+        val targetR = (if (isHeadshot) 0.94f else 0.72f) * (0.85f + Random.nextFloat() * 0.3f)
         addDecal(
             x = x + (Random.nextFloat() - 0.5f) * 0.12f,
             y = 0.0f,
             z = z + (Random.nextFloat() - 0.5f) * 0.12f,
             nx = 0f, ny = 1f, nz = 0f,
-            startR = 0.14f,
-            targetR = targetR,
-            growRate = 0.14f,
-            isPool = true
+            startR = 0.14f, targetR = targetR, growRate = 0.13f,
+            variant = 0, isPool = true
         )
     }
 
     fun spawnWallSparks(hx: Float, hy: Float, hz: Float, nx: Float, ny: Float, nz: Float) {
-        for (i in 0 until 12) {
+        for (i in 0 until 10) {
             val p = allocParticle()
             val isHotSpark = i < 6
-            val spd = if (isHotSpark) (2.8f + Random.nextFloat() * 3.5f) else (0.9f + Random.nextFloat() * 1.4f)
+            val spd = if (isHotSpark) (2.8f + Random.nextFloat() * 3.5f) else (0.7f + Random.nextFloat() * 1.1f)
             p.x = hx + nx * 0.02f; p.y = hy + ny * 0.02f; p.z = hz + nz * 0.02f
             p.vx = (nx + (Random.nextFloat() - 0.5f) * 0.9f) * spd
             p.vy = (ny + 0.25f + Random.nextFloat() * 0.6f) * spd
             p.vz = (nz + (Random.nextFloat() - 0.5f) * 0.9f) * spd
             if (isHotSpark) {
-                p.r = 1.0f; p.g = 0.74f; p.b = 0.28f; p.a = 0.95f
+                p.r = 1.0f; p.g = 0.72f; p.b = 0.26f; p.a = 0.95f
                 p.size = 0.024f
-                p.maxLife = 0.24f + Random.nextFloat() * 0.18f
+                p.maxLife = 0.22f + Random.nextFloat() * 0.16f
             } else {
-                p.r = 0.45f; p.g = 0.44f; p.b = 0.42f; p.a = 0.48f
-                p.size = 0.12f
-                p.maxLife = 0.48f + Random.nextFloat() * 0.32f
+                // Subtle dusty concrete puff (never bright white balls!)
+                p.r = 0.36f; p.g = 0.35f; p.b = 0.33f; p.a = 0.26f
+                p.size = 0.14f
+                p.maxLife = 0.45f + Random.nextFloat() * 0.30f
             }
             p.life = p.maxLife
             p.kind = ParticleKind.SPARK
@@ -244,35 +250,28 @@ class BloodSystem {
         }
     }
 
-    /** Gunpowder smoke puff drifting upward from hot suppressor */
     fun spawnBarrelSmoke(mx: Float, my: Float, mz: Float, dx: Float, dy: Float, dz: Float) {
-        for (i in 0 until 3) {
+        for (i in 0 until 2) {
             val p = allocParticle()
-            p.x = mx + (Random.nextFloat() - 0.5f) * 0.05f
-            p.y = my + (Random.nextFloat() - 0.5f) * 0.05f
-            p.z = mz + (Random.nextFloat() - 0.5f) * 0.05f
-            p.vx = dx * 0.55f + (Random.nextFloat() - 0.5f) * 0.25f
-            p.vy = dy * 0.35f + 0.28f + Random.nextFloat() * 0.25f
-            p.vz = dz * 0.55f + (Random.nextFloat() - 0.5f) * 0.25f
-            p.r = 0.55f; p.g = 0.57f; p.b = 0.60f; p.a = 0.24f
-            p.size = 0.12f + Random.nextFloat() * 0.08f
-            p.maxLife = 0.55f + Random.nextFloat() * 0.45f
+            p.x = mx + (Random.nextFloat() - 0.5f) * 0.04f
+            p.y = my + (Random.nextFloat() - 0.5f) * 0.04f
+            p.z = mz + (Random.nextFloat() - 0.5f) * 0.04f
+            p.vx = dx * 0.45f + (Random.nextFloat() - 0.5f) * 0.22f
+            p.vy = dy * 0.30f + 0.24f + Random.nextFloat() * 0.22f
+            p.vz = dz * 0.45f + (Random.nextFloat() - 0.5f) * 0.22f
+            p.r = 0.42f; p.g = 0.44f; p.b = 0.47f; p.a = 0.16f
+            p.size = 0.13f + Random.nextFloat() * 0.08f
+            p.maxLife = 0.55f + Random.nextFloat() * 0.40f
             p.life = p.maxLife
             p.kind = ParticleKind.SMOKE
             p.leavesDecal = false
         }
     }
 
-    /** Shattered glass shards bursting across the room */
     fun spawnGlassShatter(box: AABB, bulletDx: Float, bulletDz: Float) {
-        val cx = (box.minX + box.maxX) * 0.5f
-        val cy = (box.minY + box.maxY) * 0.5f
-        val cz = (box.minZ + box.maxZ) * 0.5f
-        val sx = (box.maxX - box.minX) * 0.48f
-        val sy = (box.maxY - box.minY) * 0.48f
-        val sz = (box.maxZ - box.minZ) * 0.48f
-
-        for (i in 0 until 34) {
+        val cx = (box.minX + box.maxX) * 0.5f; val cy = (box.minY + box.maxY) * 0.5f; val cz = (box.minZ + box.maxZ) * 0.5f
+        val sx = (box.maxX - box.minX) * 0.48f; val sy = (box.maxY - box.minY) * 0.48f; val sz = (box.maxZ - box.minZ) * 0.48f
+        for (i in 0 until 32) {
             val p = allocParticle()
             p.x = cx + (Random.nextFloat() * 2f - 1f) * sx
             p.y = cy + (Random.nextFloat() * 2f - 1f) * sy
@@ -281,7 +280,7 @@ class BloodSystem {
             p.vx = bulletDx * spd + (Random.nextFloat() - 0.5f) * 2.2f
             p.vy = 0.4f + Random.nextFloat() * 2.2f
             p.vz = bulletDz * spd + (Random.nextFloat() - 0.5f) * 2.2f
-            p.r = 0.72f; p.g = 0.86f; p.b = 0.92f; p.a = 0.82f
+            p.r = 0.68f; p.g = 0.84f; p.b = 0.90f; p.a = 0.78f
             p.size = 0.036f + Random.nextFloat() * 0.032f
             p.maxLife = 0.85f + Random.nextFloat() * 0.70f
             p.life = p.maxLife
@@ -304,10 +303,8 @@ class BloodSystem {
                 vx = rightX * spd - fwdX * 0.35f + (Random.nextFloat() - 0.5f) * 0.4f,
                 vy = 1.15f + Random.nextFloat() * 0.55f,
                 vz = rightZ * spd - fwdZ * 0.35f + (Random.nextFloat() - 0.5f) * 0.4f,
-                yaw = yaw,
-                pitch = Random.nextFloat() * 3.14f,
-                vYaw = 10f + Random.nextFloat() * 14f,
-                vPitch = 14f + Random.nextFloat() * 16f
+                yaw = yaw, pitch = Random.nextFloat() * 3.14f,
+                vYaw = 10f + Random.nextFloat() * 14f, vPitch = 14f + Random.nextFloat() * 16f
             )
         )
     }
@@ -316,6 +313,7 @@ class BloodSystem {
         x: Float, y: Float, z: Float,
         nx: Float, ny: Float, nz: Float,
         startR: Float, targetR: Float, growRate: Float,
+        variant: Int,
         isPool: Boolean
     ) {
         if (decals.size >= MAX_DECALS) {
@@ -329,7 +327,7 @@ class BloodSystem {
                 nx = nx, ny = ny, nz = nz,
                 rotation = Random.nextFloat() * (2f * PI.toFloat()),
                 currentRadius = startR, targetRadius = targetR, growRate = growRate,
-                age = 0f, isPool = isPool
+                variant = variant.coerceIn(0, 2), age = 0f, isPool = isPool
             )
         )
     }
@@ -341,20 +339,19 @@ class BloodSystem {
         colliders: List<AABB>,
         onCasingBounce: () -> Unit
     ) {
-        // Spawn gentle floating atmospheric dust motes indoors
         if (spawnAmbientDust) {
             dustSpawnTimer += dt
-            if (dustSpawnTimer >= 0.14f) {
+            if (dustSpawnTimer >= 0.16f) {
                 dustSpawnTimer = 0f
                 val p = allocParticle()
                 p.x = camX + (Random.nextFloat() - 0.5f) * 12f
                 p.y = (camY + (Random.nextFloat() - 0.4f) * 3.0f).coerceIn(0.25f, 3.8f)
                 p.z = camZ + (Random.nextFloat() - 0.5f) * 12f
-                p.vx = (Random.nextFloat() - 0.5f) * 0.12f
-                p.vy = (Random.nextFloat() - 0.45f) * 0.08f
-                p.vz = (Random.nextFloat() - 0.5f) * 0.12f
-                p.r = 0.72f; p.g = 0.75f; p.b = 0.78f; p.a = 0.22f
-                p.size = 0.018f + Random.nextFloat() * 0.012f
+                p.vx = (Random.nextFloat() - 0.5f) * 0.10f
+                p.vy = (Random.nextFloat() - 0.45f) * 0.06f
+                p.vz = (Random.nextFloat() - 0.5f) * 0.10f
+                p.r = 0.65f; p.g = 0.68f; p.b = 0.72f; p.a = 0.16f
+                p.size = 0.016f + Random.nextFloat() * 0.012f
                 p.maxLife = 3.2f + Random.nextFloat() * 2.0f
                 p.life = p.maxLife
                 p.kind = ParticleKind.DUST_MOTE
@@ -369,47 +366,23 @@ class BloodSystem {
 
             val prevX = p.x; val prevY = p.y; val prevZ = p.z
             when (p.kind) {
-                ParticleKind.BLOOD_DROP -> {
-                    p.vy -= 11.2f * dt
-                    p.vx *= (1f - 0.8f * dt)
-                    p.vz *= (1f - 0.8f * dt)
-                }
-                ParticleKind.BLOOD_MIST -> {
-                    p.vy -= 1.2f * dt
-                    p.vx *= (1f - 3.6f * dt)
-                    p.vz *= (1f - 3.6f * dt)
-                    p.size += dt * 0.16f
-                }
-                ParticleKind.SMOKE -> {
-                    p.vy += 0.18f * dt
-                    p.vx *= (1f - 2.4f * dt)
-                    p.vz *= (1f - 2.4f * dt)
-                    p.size += dt * 0.22f
-                }
-                ParticleKind.SPARK -> {
-                    p.vy -= 9.5f * dt
-                    p.vx *= (1f - 2.2f * dt)
-                    p.vz *= (1f - 2.2f * dt)
-                }
-                ParticleKind.GLASS_SHARD -> {
-                    p.vy -= 11.8f * dt
-                }
-                ParticleKind.DUST_MOTE -> {
-                    // Slow floating drift
-                }
+                ParticleKind.BLOOD_DROP -> { p.vy -= 11.2f * dt; p.vx *= (1f - 0.8f * dt); p.vz *= (1f - 0.8f * dt) }
+                ParticleKind.BLOOD_MIST -> { p.vy -= 1.2f * dt; p.vx *= (1f - 3.6f * dt); p.vz *= (1f - 3.6f * dt); p.size += dt * 0.16f }
+                ParticleKind.SMOKE -> { p.vy += 0.18f * dt; p.vx *= (1f - 2.4f * dt); p.vz *= (1f - 2.4f * dt); p.size += dt * 0.22f }
+                ParticleKind.SPARK -> { p.vy -= 9.5f * dt; p.vx *= (1f - 2.2f * dt); p.vz *= (1f - 2.2f * dt) }
+                ParticleKind.GLASS_SHARD -> { p.vy -= 11.8f * dt }
+                ParticleKind.DUST_MOTE -> Unit
             }
 
             p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt
 
             if (p.y <= 0.01f) {
                 if (p.kind == ParticleKind.BLOOD_DROP && p.leavesDecal) {
-                    val r = 0.14f + Random.nextFloat() * 0.20f
-                    addDecal(p.x, 0f, p.z, 0f, 1f, 0f, r * 0.8f, r, 1.5f, isPool = false)
+                    val r = 0.15f + Random.nextFloat() * 0.22f
+                    addDecal(p.x, 0f, p.z, 0f, 1f, 0f, r * 0.8f, r, 1.5f, variant = if (Random.nextBoolean()) 2 else 1, isPool = false)
                     p.life = 0f
                 } else if (p.kind == ParticleKind.GLASS_SHARD && abs(p.vy) > 0.6f) {
-                    p.y = 0.015f
-                    p.vy = -p.vy * 0.28f
-                    p.vx *= 0.6f; p.vz *= 0.6f
+                    p.y = 0.015f; p.vy = -p.vy * 0.28f; p.vx *= 0.6f; p.vz *= 0.6f
                 } else {
                     p.life = 0f
                 }
@@ -423,13 +396,13 @@ class BloodSystem {
                     for (c in colliders) {
                         val hit = c.rayIntersectWithNormal(prevX, prevY, prevZ, dx / segLen, dy / segLen, dz / segLen, segLen)
                         if (hit != null) {
-                            val r = 0.15f + Random.nextFloat() * 0.18f
+                            val r = 0.16f + Random.nextFloat() * 0.22f
                             addDecal(
                                 prevX + dx / segLen * hit.dist,
                                 prevY + dy / segLen * hit.dist,
                                 prevZ + dz / segLen * hit.dist,
                                 hit.nx, hit.ny, hit.nz,
-                                r * 0.8f, r, 1.5f, isPool = false
+                                r * 0.8f, r, 1.5f, variant = 2, isPool = false
                             )
                             p.life = 0f
                             break
@@ -459,9 +432,7 @@ class BloodSystem {
                 c.y = 0.015f
                 if (!c.clinked) { c.clinked = true; onCasingBounce() }
                 if (abs(c.vy) > 0.45f) {
-                    c.vy = -c.vy * 0.36f
-                    c.vx *= 0.65f; c.vz *= 0.65f
-                    c.vYaw *= 0.6f; c.vPitch *= 0.6f
+                    c.vy = -c.vy * 0.36f; c.vx *= 0.65f; c.vz *= 0.65f; c.vYaw *= 0.6f; c.vPitch *= 0.6f
                 } else {
                     c.vy = 0f; c.vx *= 0.80f; c.vz *= 0.80f; c.vYaw *= 0.7f; c.vPitch = 0f
                 }
@@ -487,8 +458,6 @@ class BloodSystem {
         GLES30.glDepthMask(false)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
 
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloodSplatterTex)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(decalProgram, "uBloodTex"), 0)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(decalProgram, "uViewProj"), 1, false, viewProj, 0)
         GLES30.glUniform3f(GLES30.glGetUniformLocation(decalProgram, "uCamPos"), camX, camY, camZ)
@@ -503,8 +472,14 @@ class BloodSystem {
         val locOpacity = GLES30.glGetUniformLocation(decalProgram, "uOpacity")
 
         GLES30.glBindVertexArray(decalVao)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        var boundVariant = -1
 
         for (d in decals) {
+            if (d.variant != boundVariant) {
+                boundVariant = d.variant
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloodDecalTex[boundVariant])
+            }
             buildDecalMatrix(decalModel, d)
             GLES30.glUniformMatrix4fv(locModel, 1, false, decalModel, 0)
             val wet = (1.0f - (d.age / 45f)).coerceIn(0.35f, 1.0f)
@@ -563,14 +538,9 @@ class BloodSystem {
             val t = (p.life / p.maxLife).coerceIn(0f, 1f)
             val alpha = if (p.kind == ParticleKind.DUST_MOTE) p.a * sin(t * PI.toFloat()) else p.a * t
             val o = count * 8
-            particleFloats[o] = p.x
-            particleFloats[o + 1] = p.y
-            particleFloats[o + 2] = p.z
-            particleFloats[o + 3] = p.r
-            particleFloats[o + 4] = p.g
-            particleFloats[o + 5] = p.b
-            particleFloats[o + 6] = alpha
-            particleFloats[o + 7] = p.size
+            particleFloats[o] = p.x; particleFloats[o + 1] = p.y; particleFloats[o + 2] = p.z
+            particleFloats[o + 3] = p.r; particleFloats[o + 4] = p.g; particleFloats[o + 5] = p.b
+            particleFloats[o + 6] = alpha; particleFloats[o + 7] = p.size
             count++
         }
         if (count == 0) return
@@ -580,6 +550,9 @@ class BloodSystem {
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDepthMask(false)
 
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, particleTex)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(particleProgram, "uParticleTex"), 0)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(particleProgram, "uViewProj"), 1, false, viewProj, 0)
         GLES30.glUniform3f(GLES30.glGetUniformLocation(particleProgram, "uCamPos"), camX, camY, camZ)
 
@@ -622,8 +595,7 @@ class BloodSystem {
         GLES30.glLineWidth(1.5f)
 
         for (i in rainX.indices) {
-            rainY[i] -= 13.5f * dt
-            rainX[i] -= 1.4f * dt
+            rainY[i] -= 13.5f * dt; rainX[i] -= 1.4f * dt
             if (rainY[i] < 0f || abs(rainX[i] - camX) > 12f || abs(rainZ[i] - camZ) > 12f) {
                 rainX[i] = camX + (Random.nextFloat() - 0.5f) * 22f
                 rainY[i] = camY + 3.5f + Random.nextFloat() * 3.5f

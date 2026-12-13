@@ -4,11 +4,27 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class MapId(val shortName: String, val displayName: String, val subtitle: String) {
-    WAREHOUSE("WAREHOUSE", "SEC-01 // ABANDONED WAREHOUSE", "INDUSTRIAL STORAGE & CATWALK"),
-    SUBWAY("SUBWAY", "SEC-02 // METRO TUNNEL", "UNDERGROUND PLATFORM & RAILS"),
-    OFFICE("OFFICE", "SEC-03 // DERELICT OFFICE", "CQB CORRIDORS & SERVER WING"),
-    COURTYARD("YARD NIGHT", "SEC-04 // NIGHT COURTYARD", "RAINY COMPOUND & LOADING BAY");
+enum class MapId(
+    val shortName: String,
+    val displayName: String,
+    val subtitle: String,
+    val primaryFaction: FactionKit,
+    val secondaryFaction: FactionKit
+) {
+    // --- 6 REQUESTED MAPS ---
+    INDUSTRIAL("INDUSTRIAL", "01 // INDUSTRIAL COMPLEX", "FACTORY HALLS, CATWALKS & TECH CORRIDORS", FactionKit.SCAVENGER, FactionKit.PMC_CONTRACTOR),
+    APARTMENTS("APARTMENTS", "02 // RESIDENTIAL BLOCK", "MULTI-FLOOR APARTMENTS, STAIRWELLS & LOBBY", FactionKit.SWAT_HEAVY, FactionKit.SCAVENGER),
+    CITY_NIGHT("CITY NIGHT", "03 // NIGHT CITY BLOCK", "STREETS, ALLEYS, ENTERABLE SHOPS & RAIN", FactionKit.NIGHT_OPS, FactionKit.PMC_CONTRACTOR),
+    PARKING("PARKING", "04 // UNDERGROUND PARKING", "MULTI-LEVEL GARAGE, RAMPS & CARS", FactionKit.PMC_CONTRACTOR, FactionKit.SWAT_HEAVY),
+    OFFICE("OFFICE", "05 // OFFICE COMPLEX", "MULTI-FLOOR OFFICES, SERVERS & GLASS ROOMS", FactionKit.SWAT_HEAVY, FactionKit.NIGHT_OPS),
+    COUNTRYSIDE("COMPOUND", "06 // COUNTRYSIDE ESTATE", "MAIN HOUSE, GARAGES & PERIMETER YARD", FactionKit.MILITIA_WOODLAND, FactionKit.SCAVENGER),
+
+    // --- 5 BONUS ORIGINAL MAPS ---
+    HOSPITAL("HOSPITAL", "07 // ABANDONED HOSPITAL", "CLINICAL WARDS, OR WING & MORGUE", FactionKit.CBRN_HAZMAT, FactionKit.SCAVENGER),
+    METRO("METRO", "08 // METRO STATION", "VAULTED TUNNELS, STALLED TRAIN & SERVICE HALL", FactionKit.NIGHT_OPS, FactionKit.CBRN_HAZMAT),
+    FREIGHTER("FREIGHTER", "09 // CARGO FREIGHTER", "CONTAINER DECK, BRIDGE CATWALK & NIGHT RAIN", FactionKit.PMC_CONTRACTOR, FactionKit.NIGHT_OPS),
+    BUNKER("BUNKER", "10 // DEEP BUNKER", "BLAST CORRIDORS, REACTOR HALL & COMMAND", FactionKit.CBRN_HAZMAT, FactionKit.SWAT_HEAVY),
+    CONSTRUCTION("HIGH-RISE", "11 // HIGH-RISE SITE", "EXPOSED CONCRETE SKELETON & SCAFFOLD RAMPS", FactionKit.MILITIA_WOODLAND, FactionKit.PMC_CONTRACTOR);
 
     fun next(): MapId {
         val all = values()
@@ -17,17 +33,14 @@ enum class MapId(val shortName: String, val displayName: String, val subtitle: S
 }
 
 enum class FloorStyle { WET_CONCRETE, WET_ASPHALT }
-enum class WallStyle { CONCRETE, SUBWAY_TILE, OFFICE_PLASTER }
+enum class WallStyle { CONCRETE, SUBWAY_TILE, OFFICE_PLASTER, BRICK, HOSPITAL_TILE }
 enum class SurfaceType { CONCRETE, METAL, ASPHALT, OFFICE }
 
-/**
- * Walkable elevated platform or stair ramp.
- */
 data class FloorZone(
     val minX: Float, val maxX: Float,
     val minZ: Float, val maxZ: Float,
     val yStart: Float, val yEnd: Float,
-    val rampAxis: Int = 0, // 0=flat (uses yStart), 1=ramp along X, 2=ramp along Z
+    val rampAxis: Int = 0, // 0=flat, 1=ramp X, 2=ramp Z
     val surface: SurfaceType = SurfaceType.METAL
 ) {
     fun sampleHeight(x: Float, z: Float): Float? {
@@ -46,9 +59,6 @@ data class FloorZone(
     }
 }
 
-/**
- * Interactive sliding steel tactical door (opened/closed with USE button).
- */
 class InteractiveDoor(
     val closedX: Float, val closedY: Float, val closedZ: Float,
     val halfW: Float, val height: Float, val halfD: Float,
@@ -61,19 +71,20 @@ class InteractiveDoor(
         val cz = closedZ + slideDz * openProgress
         return AABB(cx - halfW, closedY, cz - halfD, cx + halfW, closedY + height, cz + halfD)
     }
-
     fun centerX(): Float = closedX + slideDx * openProgress
     fun centerZ(): Float = closedZ + slideDz * openProgress
 }
 
-/**
- * Shootable destructible glass partition or crate!
- */
 class BreakableProp(
     val box: AABB,
     val isGlass: Boolean = true,
-    var hp: Int = 25,
+    var hp: Int = 20,
     var broken: Boolean = false
+)
+
+class AmmoResupplyCrate(
+    val x: Float, val y: Float, val z: Float,
+    var usesLeft: Int = 3
 )
 
 data class LevelGeometry(
@@ -91,6 +102,7 @@ data class LevelGeometry(
     val floorZones: List<FloorZone>,
     val doors: List<InteractiveDoor>,
     val breakables: List<BreakableProp>,
+    val ammoCrates: List<AmmoResupplyCrate>,
     val lightPositions: FloatArray,
     val lightBaseColors: FloatArray,
     val lightCount: Int,
@@ -104,7 +116,7 @@ data class LevelGeometry(
     val playerSpawnX: Float,
     val playerSpawnZ: Float,
     val playerSpawnYaw: Float,
-    val enemySpawns: List<Pair<Float, Float>>
+    val sectors: List<List<Pair<Float, Float>>>
 ) {
     fun release() {
         floorMesh.release()
@@ -118,10 +130,17 @@ data class LevelGeometry(
 object LevelBuilder {
 
     fun build(mapId: MapId): LevelGeometry = when (mapId) {
-        MapId.WAREHOUSE -> buildWarehouse()
-        MapId.SUBWAY -> buildSubway()
-        MapId.OFFICE -> buildOffice()
-        MapId.COURTYARD -> buildNightCourtyard()
+        MapId.INDUSTRIAL -> buildIndustrialComplex()
+        MapId.APARTMENTS -> buildResidentialApartments()
+        MapId.CITY_NIGHT -> buildNightCityBlock()
+        MapId.PARKING -> buildUndergroundParking()
+        MapId.OFFICE -> buildOfficeComplex()
+        MapId.COUNTRYSIDE -> buildCountrysideCompound()
+        MapId.HOSPITAL -> buildAbandonedHospital()
+        MapId.METRO -> buildMetroStation()
+        MapId.FREIGHTER -> buildCargoFreighter()
+        MapId.BUNKER -> buildDeepBunker()
+        MapId.CONSTRUCTION -> buildHighRiseConstruction()
     }
 
     private fun buildUnitCubeMesh(): MeshBuffer {
@@ -130,10 +149,7 @@ object LevelBuilder {
         return acc.build()
     }
 
-    // --------------------------------------------------------------------------
-    // MAP 1: EXPANDED ABANDONED WAREHOUSE + ELEVATED STEEL CATWALK + STAIRS + DOORS
-    // --------------------------------------------------------------------------
-    private fun buildWarehouse(): LevelGeometry {
+    private class BuilderCtx(val halfX: Float, val halfZ: Float, val ceilH: Float, val indoor: Boolean) {
         val floor = MeshAccumulator()
         val walls = MeshAccumulator()
         val metal = MeshAccumulator()
@@ -142,20 +158,47 @@ object LevelBuilder {
         val zones = mutableListOf<FloorZone>()
         val doors = mutableListOf<InteractiveDoor>()
         val breakables = mutableListOf<BreakableProp>()
+        val crates = mutableListOf<AmmoResupplyCrate>()
 
-        fun wallBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true) {
-            walls.addBox(x0, y0, z0, x1, y1, z1, 0.36f)
+        init {
+            val tileU = (halfX * 0.75f).coerceAtLeast(8f)
+            val tileV = (halfZ * 0.75f).coerceAtLeast(8f)
+            floor.addQuad(
+                -halfX, 0f, halfZ, 0f, 0f,
+                halfX, 0f, halfZ, tileU, 0f,
+                halfX, 0f, -halfZ, tileU, tileV,
+                -halfX, 0f, -halfZ, 0f, tileV,
+                0f, 1f, 0f, 1f, 0f, 0f
+            )
+            if (indoor && ceilH > 0.5f) {
+                walls.addQuad(
+                    -halfX, ceilH, -halfZ, 0f, 0f,
+                    halfX, ceilH, -halfZ, tileU * 0.8f, 0f,
+                    halfX, ceilH, halfZ, tileU * 0.8f, tileV * 0.8f,
+                    -halfX, ceilH, halfZ, 0f, tileV * 0.8f,
+                    0f, -1f, 0f, 1f, 0f, 0f
+                )
+            }
+            val pH = if (ceilH > 0.5f) ceilH else 5.6f
+            wallBox(-halfX - 0.6f, 0f, -halfZ, -halfX, pH, halfZ)
+            wallBox(halfX, 0f, -halfZ, halfX + 0.6f, pH, halfZ)
+            wallBox(-halfX, 0f, -halfZ - 0.6f, halfX, pH, -halfZ)
+            wallBox(-halfX, 0f, halfZ, halfX, pH, halfZ + 0.6f)
+        }
+
+        fun wallBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true, uv: Float = 0.36f) {
+            walls.addBox(x0, y0, z0, x1, y1, z1, uv)
             if (col) colliders.add(AABB(x0, y0, z0, x1, y1, z1))
         }
 
-        fun metalBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true) {
-            metal.addBox(x0, y0, z0, x1, y1, z1, 0.45f)
+        fun metalBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true, uv: Float = 0.45f) {
+            metal.addBox(x0, y0, z0, x1, y1, z1, uv)
             if (col) colliders.add(AABB(x0, y0, z0, x1, y1, z1))
         }
 
         fun barrier(cx: Float, cz: Float, len: Float, alongX: Boolean) {
-            val h = 1.18f; val bw = 0.36f; val tw = 0.14f
-            walls.addJerseyBarrier(cx, cz, len, h, bw, tw, alongX)
+            val h = 1.18f; val bw = 0.36f
+            walls.addJerseyBarrier(cx, cz, len, h, bw, 0.14f, alongX)
             if (alongX) colliders.add(AABB(cx - len * 0.5f, 0f, cz - bw, cx + len * 0.5f, h, cz + bw))
             else colliders.add(AABB(cx - bw, 0f, cz - len * 0.5f, cx + bw, h, cz + len * 0.5f))
         }
@@ -165,501 +208,56 @@ object LevelBuilder {
             colliders.add(AABB(cx - 0.34f, 0f, cz - 0.34f, cx + 0.34f, 0.94f, cz + 0.34f))
         }
 
-        val halfX = 20.0f
-        val halfZ = 20.0f
-        val ceilH = 5.4f
-
-        floor.addQuad(
-            -halfX, 0f, halfZ, 0f, 0f,
-            halfX, 0f, halfZ, 15f, 0f,
-            halfX, 0f, -halfZ, 15f, 15f,
-            -halfX, 0f, -halfZ, 0f, 15f,
-            0f, 1f, 0f, 1f, 0f, 0f
-        )
-        walls.addQuad(
-            -halfX, ceilH, -halfZ, 0f, 0f,
-            halfX, ceilH, -halfZ, 12f, 0f,
-            halfX, ceilH, halfZ, 12f, 12f,
-            -halfX, ceilH, halfZ, 0f, 12f,
-            0f, -1f, 0f, 1f, 0f, 0f
-        )
-
-        // Outer perimeter
-        wallBox(-halfX - 0.6f, 0f, -halfZ, -halfX, ceilH, halfZ)
-        wallBox(halfX, 0f, -halfZ, halfX + 0.6f, ceilH, halfZ)
-        wallBox(-halfX, 0f, -halfZ - 0.6f, halfX, ceilH, -halfZ)
-        wallBox(-halfX, 0f, halfZ, halfX, ceilH, halfZ + 0.6f)
-
-        // Overhead concrete trusses & pipes
-        for (zBeam in listOf(-13f, -5.5f, 2.5f, 10.5f)) {
-            wallBox(-halfX, 4.9f, zBeam - 0.30f, halfX, ceilH, zBeam + 0.30f, col = false)
-            metal.addCylinder(-halfX, 4.75f, zBeam + 0.4f, halfX, 4.75f, zBeam + 0.4f, 0.06f, 0.06f, 8)
+        fun car(cx: Float, cz: Float, alongZ: Boolean) {
+            metal.addSedanCar(cx, 0f, cz, alongZ)
+            if (alongZ) colliders.add(AABB(cx - 0.98f, 0f, cz - 2.22f, cx + 0.98f, 1.50f, cz + 2.22f))
+            else colliders.add(AABB(cx - 2.22f, 0f, cz - 0.98f, cx + 2.22f, 1.50f, cz + 0.98f))
         }
 
-        // Columns
-        for ((px, pz) in listOf(-10f to -9f, 10f to -9f, -10f to 6f, 10f to 6f, 0f to -11f)) {
-            wallBox(px - 0.52f, 0f, pz - 0.52f, px + 0.52f, ceilH, pz + 0.52f)
-            wallBox(px - 0.64f, 0f, pz - 0.64f, px + 0.64f, 0.42f, pz + 0.64f, col = false)
+        fun shelf(cx: Float, cz: Float, alongX: Boolean) {
+            metal.addIndustrialShelf(cx, 0f, cz, alongX)
+            val hx = if (alongX) 1.38f else 0.44f
+            val hz = if (alongX) 0.44f else 1.38f
+            colliders.add(AABB(cx - hx, 0f, cz - hz, cx + hx, 2.25f, cz + hz))
         }
 
-        // Security office room in SW corner with interactive door & breakable observation glass!
-        wallBox(-20.0f, 0f, 2.0f, -13.5f, 3.6f, 2.5f)
-        wallBox(-11.0f, 0f, 2.0f, -7.0f, 3.6f, 2.5f)
-        wallBox(-13.5f, 2.45f, 2.0f, -11.0f, 3.6f, 2.5f, col = false)
-        // Interactive sliding steel door in doorway [-13.5, -11.0]
-        doors.add(InteractiveDoor(-12.25f, 0f, 2.25f, 1.25f, 2.45f, 0.14f, slideDx = -2.2f, slideDz = 0f))
-
-        // East partition with breakable glass window & second interactive door
-        wallBox(5.5f, 0f, -2.2f, 9.2f, 3.6f, -1.7f)
-        wallBox(11.8f, 0f, -2.2f, 20.0f, 3.6f, -1.7f)
-        wallBox(9.2f, 2.45f, -2.2f, 11.8f, 3.6f, -1.7f, col = false)
-        doors.add(InteractiveDoor(10.5f, 0f, -1.95f, 1.28f, 2.45f, 0.14f, slideDx = 2.3f, slideDz = 0f))
-
-        // Breakable observation glass pane in central bunker booth
-        wallBox(-4.5f, 0f, -2.2f, -1.5f, 1.05f, -1.7f)
-        wallBox(-4.5f, 2.35f, -2.2f, -1.5f, 3.6f, -1.7f, col = false)
-        breakables.add(BreakableProp(AABB(-4.45f, 1.05f, -2.02f, -1.55f, 2.35f, -1.88f), isGlass = true, hp = 20))
-
-        // ELEVATED STEEL CATWALK & WALKABLE STAIRS along North wall (Y = 2.15m)
-        // Ramp/stairs on West side: Z from -12.0 to -16.0 rises from 0.0 -> 2.15m
-        val steps = 8
-        for (s in 0 until steps) {
-            val t0 = s / steps.toFloat()
-            val t1 = (s + 1) / steps.toFloat()
-            val z0 = -12.0f - t0 * 4.2f
-            val z1 = -12.0f - t1 * 4.2f
-            val yTop = t1 * 2.15f
-            metalBox(-16.8f, 0f, z1, -14.2f, yTop, z0, col = false)
-        }
-        zones.add(FloorZone(-16.8f, -14.2f, -16.2f, -12.0f, yStart = 2.15f, yEnd = 0.0f, rampAxis = 2, surface = SurfaceType.METAL))
-
-        // Catwalk deck along Z in [-19.4, -16.2], X in [-16.8, 12.0] at Y = 2.15m
-        metalBox(-16.8f, 1.98f, -19.4f, 12.0f, 2.15f, -16.2f, col = false)
-        // Low railing bars along catwalk front
-        metalBox(-14.2f, 2.15f, -16.35f, 12.0f, 2.95f, -16.22f, col = false)
-        zones.add(FloorZone(-16.8f, 12.0f, -19.4f, -16.2f, yStart = 2.15f, yEnd = 2.15f, rampAxis = 0, surface = SurfaceType.METAL))
-
-        // Tactical cover
-        barrier(-0.6f, 5.8f, 4.8f, alongX = true)
-        barrier(-4.2f, -7.2f, 4.4f, alongX = true)
-        barrier(5.2f, -7.6f, 4.4f, alongX = true)
-        wallBox(4.8f, 0f, 3.2f, 5.45f, 2.15f, 7.6f)
-
-        metalBox(-17.2f, 0f, 8.8f, -14.0f, 2.65f, 15.8f)
-        metalBox(13.2f, 0f, -14.8f, 16.5f, 2.65f, -8.2f)
-        metalBox(-1.4f, 0f, -0.5f, 0.8f, 1.45f, 1.6f)
-        metalBox(-0.8f, 1.45f, -0.2f, 0.5f, 2.35f, 1.1f)
-        metalBox(8.2f, 0f, 9.6f, 10.4f, 1.35f, 11.6f)
-
-        drum(-5.2f, 8.8f); drum(-5.9f, 9.2f); drum(-5.5f, 9.8f)
-        drum(3.4f, 1.2f); drum(4.1f, 0.8f)
-        drum(-11.4f, -5.2f); drum(-12.1f, -4.8f)
-
-        val lightPos = floatArrayOf(
-            -8.5f, 5.05f, 8.5f,
-            8.5f, 5.05f, 6.5f,
-            -8.0f, 5.05f, -9.5f,
-            8.0f, 5.05f, -10.5f,
-            0.0f, 5.05f, -17.5f,
-            0f, 0f, 0f
-        )
-        val lightCol = floatArrayOf(
-            3.5f, 3.7f, 3.9f,
-            3.2f, 3.4f, 3.5f,
-            3.7f, 3.8f, 3.5f,
-            2.9f, 3.1f, 3.3f,
-            3.2f, 2.5f, 1.6f,
-            0f, 0f, 0f
-        )
-
-        for (i in 0 until 5) {
-            val lx = lightPos[i * 3]; val ly = lightPos[i * 3 + 1]; val lz = lightPos[i * 3 + 2]
-            metalBox(lx - 0.9f, ly + 0.05f, lz - 0.22f, lx + 0.9f, ly + 0.22f, lz + 0.22f, col = false)
-            lamps.addBox(lx - 0.8f, ly - 0.04f, lz - 0.14f, lx + 0.8f, ly + 0.05f, lz + 0.14f, 1f)
+        fun bed(cx: Float, cz: Float, alongZ: Boolean) {
+            metal.addBedOrStretcher(cx, 0f, cz, alongZ)
+            val hx = if (alongZ) 0.54f else 1.08f
+            val hz = if (alongZ) 1.08f else 0.54f
+            colliders.add(AABB(cx - hx, 0f, cz - hz, cx + hx, 0.80f, cz + hz))
         }
 
-        return LevelGeometry(
-            mapId = MapId.WAREHOUSE,
-            floorStyle = FloorStyle.WET_CONCRETE,
-            wallStyle = WallStyle.CONCRETE,
-            baseSurface = SurfaceType.CONCRETE,
-            isOutdoor = false,
-            floorMesh = floor.build(),
-            wallMesh = walls.build(),
-            metalMesh = metal.build(),
-            lampEmissiveMesh = lamps.build(),
-            doorUnitMesh = buildUnitCubeMesh(),
-            colliders = colliders,
-            floorZones = zones,
-            doors = doors,
-            breakables = breakables,
-            lightPositions = lightPos,
-            lightBaseColors = lightCol,
-            lightCount = 5,
-            flickerLightIndex = 2,
-            skyColor = floatArrayOf(0.11f, 0.13f, 0.16f),
-            groundColor = floatArrayOf(0.045f, 0.048f, 0.052f),
-            fogColor = floatArrayOf(0.050f, 0.056f, 0.064f),
-            fogDensity = 0.036f,
-            ceilingHeight = ceilH,
-            hasRain = false,
-            playerSpawnX = 0.0f,
-            playerSpawnZ = 16.2f,
-            playerSpawnYaw = 0.0f,
-            enemySpawns = listOf(
-                -15.0f to -5.5f, -7.2f to -13.5f, 2.2f to -11.5f, 11.5f to -5.5f,
-                15.5f to 3.2f, -5.5f to 2.8f, 8.0f to -14.5f, -15.5f to 5.5f
-            )
-        )
-    }
-
-    // --------------------------------------------------------------------------
-    // MAP 2: EXPANDED METRO TUNNEL + SIDE MAINTENANCE CORRIDOR + TRAIN CAR
-    // --------------------------------------------------------------------------
-    private fun buildSubway(): LevelGeometry {
-        val floor = MeshAccumulator()
-        val walls = MeshAccumulator()
-        val metal = MeshAccumulator()
-        val lamps = MeshAccumulator()
-        val colliders = mutableListOf<AABB>()
-        val zones = mutableListOf<FloorZone>()
-        val doors = mutableListOf<InteractiveDoor>()
-        val breakables = mutableListOf<BreakableProp>()
-
-        fun tileWall(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true) {
-            walls.addBox(x0, y0, z0, x1, y1, z1, 0.55f)
-            if (col) colliders.add(AABB(x0, y0, z0, x1, y1, z1))
+        fun ammoCrate(cx: Float, cy: Float, cz: Float) {
+            metal.addAmmoCrate(cx, cy, cz)
+            colliders.add(AABB(cx - 0.52f, cy, cz - 0.36f, cx + 0.52f, cy + 0.54f, cz + 0.36f))
+            crates.add(AmmoResupplyCrate(cx, cy, cz))
         }
 
-        fun metalProp(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true) {
-            metal.addBox(x0, y0, z0, x1, y1, z1, 0.5f)
-            if (col) colliders.add(AABB(x0, y0, z0, x1, y1, z1))
+        fun debris(cx: Float, cz: Float) {
+            walls.addDebrisCluster(cx, 0f, cz)
         }
 
-        val halfX = 11.5f
-        val halfZ = 26.0f
-        val ceilH = 4.4f
-
-        floor.addQuad(
-            -halfX, 0f, halfZ, 0f, 0f,
-            halfX, 0f, halfZ, 10f, 0f,
-            halfX, 0f, -halfZ, 10f, 22f,
-            -halfX, 0f, -halfZ, 0f, 22f,
-            0f, 1f, 0f, 1f, 0f, 0f
-        )
-
-        val archSteps = 6
-        for (i in 0 until archSteps) {
-            val a0 = (PI * i / archSteps).toFloat()
-            val a1 = (PI * (i + 1) / archSteps).toFloat()
-            val x0 = -cos(a0) * halfX
-            val y0 = 2.7f + sin(a0) * (ceilH - 2.7f)
-            val x1 = -cos(a1) * halfX
-            val y1 = 2.7f + sin(a1) * (ceilH - 2.7f)
-            walls.addFlatQuad(
-                x0, y0, -halfZ, 0f, 0f,
-                x1, y1, -halfZ, 3f, 0f,
-                x1, y1, halfZ, 3f, 20f,
-                x0, y0, halfZ, 0f, 20f
-            )
+        fun addStairsZ(x0: Float, x1: Float, zLow: Float, zHigh: Float, yHigh: Float, surf: SurfaceType = SurfaceType.METAL) {
+            val steps = 8
+            for (s in 0 until steps) {
+                val t0 = s / steps.toFloat(); val t1 = (s + 1) / steps.toFloat()
+                val za = zLow + (zHigh - zLow) * t0
+                val zb = zLow + (zHigh - zLow) * t1
+                val yTop = yHigh * t1
+                if (surf == SurfaceType.METAL) metalBox(x0, 0f, minOf(za, zb), x1, yTop, maxOf(za, zb), col = false)
+                else wallBox(x0, 0f, minOf(za, zb), x1, yTop, maxOf(za, zb), col = false)
+            }
+            val yAtMinZ = if (zHigh < zLow) yHigh else 0f
+            val yAtMaxZ = if (zHigh < zLow) 0f else yHigh
+            zones.add(FloorZone(x0, x1, minOf(zLow, zHigh), maxOf(zLow, zHigh), yAtMinZ, yAtMaxZ, rampAxis = 2, surface = surf))
         }
 
-        tileWall(-halfX - 0.6f, 0f, -halfZ, -halfX, 3.0f, halfZ)
-        tileWall(halfX, 0f, -halfZ, halfX + 0.6f, 3.0f, halfZ)
-        tileWall(-halfX, 0f, -halfZ - 0.6f, halfX, ceilH, -halfZ)
-        tileWall(-halfX, 0f, halfZ, halfX, ceilH, halfZ + 0.6f)
-
-        // Side maintenance corridor wall on West side (alternate flanking route!) with 2 interactive doors
-        tileWall(-7.2f, 0f, -26.0f, -6.7f, ceilH, -12.0f)
-        tileWall(-7.2f, 0f, -9.4f, -6.7f, ceilH, 8.0f)
-        tileWall(-7.2f, 0f, 10.6f, -6.7f, ceilH, 26.0f)
-        tileWall(-7.2f, 2.45f, -12.0f, -6.7f, ceilH, -9.4f, col = false)
-        tileWall(-7.2f, 2.45f, 8.0f, -6.7f, ceilH, 10.6f, col = false)
-        doors.add(InteractiveDoor(-6.95f, 0f, 9.3f, 0.14f, 2.45f, 1.28f, slideDx = 0f, slideDz = 2.3f))
-        doors.add(InteractiveDoor(-6.95f, 0f, -10.7f, 0.14f, 2.45f, 1.28f, slideDx = 0f, slideDz = -2.3f))
-
-        for (zRib in listOf(-20f, -13f, -6f, 1f, 8f, 15f, 21f)) {
-            metal.addCylinder(-halfX + 0.1f, 0f, zRib, -halfX + 0.1f, 2.8f, zRib, 0.16f, 0.16f, 8)
-            metal.addCylinder(halfX - 0.1f, 0f, zRib, halfX - 0.1f, 2.8f, zRib, 0.16f, 0.16f, 8)
-        }
-        metal.addCylinder(-5.8f, 3.55f, -halfZ, -5.8f, 3.55f, halfZ, 0.11f, 0.11f, 10)
-        metal.addCylinder(6.8f, 3.55f, -halfZ, 6.8f, 3.55f, halfZ, 0.11f, 0.11f, 10)
-
-        // Rails
-        metal.addCylinder(6.4f, 0.05f, -halfZ, 6.4f, 0.05f, halfZ, 0.045f, 0.045f, 6)
-        metal.addCylinder(8.2f, 0.05f, -halfZ, 8.2f, 0.05f, halfZ, 0.045f, 0.045f, 6)
-
-        for (zc in listOf(-17f, -9f, -1f, 7f, 15f)) {
-            tileWall(-2.8f, 0f, zc - 0.45f, -1.9f, ceilH, zc + 0.45f)
-            tileWall(2.8f, 0f, zc - 0.45f, 3.7f, ceilH, zc + 0.45f)
-        }
-
-        // Stalled metro train car
-        metalProp(5.2f, 0.25f, -17.5f, 9.6f, 3.05f, -4.0f)
-
-        // Jersey barriers & ticket booth with breakable glass
-        walls.addJerseyBarrier(0.2f, 12.5f, 4.0f, 1.15f, 0.34f, 0.14f, true)
-        colliders.add(AABB(-1.8f, 0f, 12.15f, 2.2f, 1.15f, 12.85f))
-        walls.addJerseyBarrier(0.0f, -3.5f, 3.8f, 1.15f, 0.34f, 0.14f, true)
-        colliders.add(AABB(-1.9f, 0f, -3.85f, 1.9f, 1.15f, -3.15f))
-        walls.addJerseyBarrier(-4.8f, -14.0f, 3.6f, 1.15f, 0.34f, 0.14f, true)
-        colliders.add(AABB(-6.6f, 0f, -14.35f, -3.0f, 1.15f, -13.65f))
-
-        metalProp(-1.6f, 0f, -18.8f, 1.6f, 1.55f, -17.2f)
-        breakables.add(BreakableProp(AABB(-1.55f, 1.55f, -18.08f, 1.55f, 2.55f, -17.92f), isGlass = true, hp = 20))
-
-        metal.addOilDrum(6.6f, 0f, 5.5f); colliders.add(AABB(6.26f, 0f, 5.16f, 6.94f, 0.94f, 5.84f))
-        metal.addOilDrum(7.3f, 0f, 6.1f); colliders.add(AABB(6.96f, 0f, 5.76f, 7.64f, 0.94f, 6.44f))
-
-        val lightPos = floatArrayOf(
-            0.0f, 4.0f, 18.0f,
-            0.0f, 4.0f, 6.0f,
-            0.0f, 4.0f, -5.5f,
-            -9.2f, 3.5f, 0.0f,
-            0.0f, 4.0f, -17.5f,
-            5.5f, 3.8f, 11.0f
-        )
-        val lightCol = floatArrayOf(
-            2.5f, 3.5f, 3.2f,
-            3.9f, 1.7f, 0.7f,
-            2.3f, 3.4f, 3.1f,
-            3.4f, 1.3f, 0.6f,
-            2.4f, 3.2f, 3.0f,
-            2.5f, 3.2f, 2.9f
-        )
-        for (i in 0 until 6) {
-            val lx = lightPos[i * 3]; val ly = lightPos[i * 3 + 1]; val lz = lightPos[i * 3 + 2]
-            lamps.addBox(lx - 0.7f, ly - 0.05f, lz - 0.14f, lx + 0.7f, ly + 0.06f, lz + 0.14f, 1f)
-        }
-
-        return LevelGeometry(
-            mapId = MapId.SUBWAY,
-            floorStyle = FloorStyle.WET_CONCRETE,
-            wallStyle = WallStyle.SUBWAY_TILE,
-            baseSurface = SurfaceType.CONCRETE,
-            isOutdoor = false,
-            floorMesh = floor.build(),
-            wallMesh = walls.build(),
-            metalMesh = metal.build(),
-            lampEmissiveMesh = lamps.build(),
-            doorUnitMesh = buildUnitCubeMesh(),
-            colliders = colliders,
-            floorZones = zones,
-            doors = doors,
-            breakables = breakables,
-            lightPositions = lightPos,
-            lightBaseColors = lightCol,
-            lightCount = 6,
-            flickerLightIndex = 3,
-            skyColor = floatArrayOf(0.06f, 0.10f, 0.10f),
-            groundColor = floatArrayOf(0.03f, 0.04f, 0.04f),
-            fogColor = floatArrayOf(0.024f, 0.036f, 0.038f),
-            fogDensity = 0.048f,
-            ceilingHeight = ceilH,
-            hasRain = false,
-            playerSpawnX = 0.0f,
-            playerSpawnZ = 22.5f,
-            playerSpawnYaw = 0.0f,
-            enemySpawns = listOf(
-                -9.2f to 4.0f, 6.2f to 7.5f, -0.5f to -0.5f, -9.2f to -8.0f,
-                1.2f to -11.5f, -4.5f to -19.5f, 2.0f to -21.5f, 4.8f to 0.5f
-            )
-        )
-    }
-
-    // --------------------------------------------------------------------------
-    // MAP 3: EXPANDED DERELICT OFFICE FLOOR (Multi-Room CQB + Breakable Glass + Doors)
-    // --------------------------------------------------------------------------
-    private fun buildOffice(): LevelGeometry {
-        val floor = MeshAccumulator()
-        val walls = MeshAccumulator()
-        val metal = MeshAccumulator()
-        val lamps = MeshAccumulator()
-        val colliders = mutableListOf<AABB>()
-        val zones = mutableListOf<FloorZone>()
-        val doors = mutableListOf<InteractiveDoor>()
-        val breakables = mutableListOf<BreakableProp>()
-
-        fun plasterWall(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true) {
-            walls.addBox(x0, y0, z0, x1, y1, z1, 0.45f)
-            if (col) colliders.add(AABB(x0, y0, z0, x1, y1, z1))
-        }
-
-        fun furniture(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true) {
-            metal.addBox(x0, y0, z0, x1, y1, z1, 0.6f)
-            if (col) colliders.add(AABB(x0, y0, z0, x1, y1, z1))
-        }
-
-        fun officeDesk(cx: Float, cz: Float, alongX: Boolean) {
-            val hx = if (alongX) 1.05f else 0.48f
-            val hz = if (alongX) 0.48f else 1.05f
-            furniture(cx - hx, 0.74f, cz - hz, cx + hx, 0.82f, cz + hz, col = false)
-            furniture(cx - hx + 0.05f, 0f, cz - hz + 0.05f, cx - hx + 0.35f, 0.74f, cz + hz - 0.05f, col = false)
-            furniture(cx + hx - 0.35f, 0f, cz - hz + 0.05f, cx + hx - 0.05f, 0.74f, cz + hz - 0.05f, col = false)
-            furniture(cx - 0.28f, 0.82f, cz - 0.06f, cx + 0.28f, 1.18f, cz + 0.06f, col = false)
-            colliders.add(AABB(cx - hx, 0f, cz - hz, cx + hx, 0.85f, cz + hz))
-        }
-
-        val halfW = 17.5f
-        val ceilH = 3.35f
-
-        floor.addQuad(
-            -halfW, 0f, halfW, 0f, 0f,
-            halfW, 0f, halfW, 14f, 0f,
-            halfW, 0f, -halfW, 14f, 14f,
-            -halfW, 0f, -halfW, 0f, 14f,
-            0f, 1f, 0f, 1f, 0f, 0f
-        )
-        walls.addQuad(
-            -halfW, ceilH, -halfW, 0f, 0f,
-            halfW, ceilH, -halfW, 12f, 0f,
-            halfW, ceilH, halfW, 12f, 12f,
-            -halfW, ceilH, halfW, 0f, 12f,
-            0f, -1f, 0f, 1f, 0f, 0f
-        )
-
-        plasterWall(-halfW - 0.5f, 0f, -halfW, -halfW, ceilH, halfW)
-        plasterWall(halfW, 0f, -halfW, halfW + 0.5f, ceilH, halfW)
-        plasterWall(-halfW, 0f, -halfW - 0.5f, halfW, ceilH, -halfW)
-        plasterWall(-halfW, 0f, halfW, halfW, ceilH, halfW + 0.5f)
-
-        // Left office wing wall with doorway + conference room breakable glass
-        plasterWall(-4.6f, 0f, -17.5f, -4.2f, ceilH, -11.0f)
-        plasterWall(-4.6f, 0f, -8.5f, -4.2f, ceilH, 2.0f)
-        plasterWall(-4.6f, 0f, 4.6f, -4.2f, ceilH, 12.5f)
-        plasterWall(-4.6f, 2.35f, -11.0f, -4.2f, ceilH, -8.5f, col = false)
-        plasterWall(-4.6f, 2.35f, 2.0f, -4.2f, ceilH, 4.6f, col = false)
-        doors.add(InteractiveDoor(-4.4f, 0f, 3.3f, 0.14f, 2.35f, 1.25f, slideDx = 0f, slideDz = 2.2f))
-
-        // Left wing room divider with breakable glass window
-        plasterWall(-17.5f, 0f, -4.2f, -11.5f, ceilH, -3.8f)
-        plasterWall(-8.8f, 0f, -4.2f, -4.6f, 1.0f, -3.8f)
-        breakables.add(BreakableProp(AABB(-8.75f, 1.0f, -4.08f, -4.65f, 2.4f, -3.92f), isGlass = true, hp = 20))
-
-        // Right office wing wall with interactive door
-        plasterWall(4.2f, 0f, -17.5f, 4.6f, ceilH, -9.5f)
-        plasterWall(4.2f, 0f, -7.0f, 4.6f, ceilH, 3.0f)
-        plasterWall(4.2f, 0f, 5.6f, 4.6f, ceilH, 12.5f)
-        plasterWall(4.2f, 2.35f, -9.5f, 4.6f, ceilH, -7.0f, col = false)
-        plasterWall(4.2f, 2.35f, 3.0f, 4.6f, ceilH, 5.6f, col = false)
-        doors.add(InteractiveDoor(4.4f, 0f, -8.25f, 0.14f, 2.35f, 1.25f, slideDx = 0f, slideDz = -2.2f))
-
-        plasterWall(4.6f, 0f, -1.9f, 9.8f, ceilH, -1.5f)
-        plasterWall(12.2f, 0f, -1.9f, 17.5f, ceilH, -1.5f)
-        plasterWall(9.8f, 2.35f, -1.9f, 12.2f, ceilH, -1.5f, col = false)
-
-        // Reception counter
-        plasterWall(-2.0f, 0f, 6.2f, 2.0f, 1.15f, 6.9f)
-
-        officeDesk(-10.5f, 7.2f, true)
-        officeDesk(-10.5f, 1.8f, true)
-        officeDesk(-11.2f, -10.5f, true)
-        officeDesk(10.5f, 7.4f, true)
-        officeDesk(10.5f, -7.8f, false)
-
-        // Server racks
-        furniture(-1.4f, 0f, -5.2f, 1.4f, 2.3f, -4.2f)
-        furniture(-1.4f, 0f, -11.2f, 1.4f, 2.3f, -10.2f)
-        furniture(14.2f, 0f, -14.2f, 16.0f, 2.3f, -11.2f)
-        furniture(-16.0f, 0f, -14.8f, -14.0f, 2.3f, -12.0f)
-
-        val lightPos = floatArrayOf(
-            0.0f, 3.20f, 9.5f,
-            0.0f, 3.20f, -7.5f,
-            -10.5f, 3.20f, 5.0f,
-            -10.5f, 3.20f, -10.0f,
-            10.5f, 3.20f, 6.0f,
-            10.5f, 3.20f, -9.0f
-        )
-        val lightCol = floatArrayOf(
-            3.2f, 3.0f, 2.6f,
-            2.9f, 2.8f, 2.5f,
-            2.7f, 2.9f, 3.0f,
-            3.5f, 1.6f, 1.1f,
-            2.8f, 2.9f, 2.6f,
-            2.5f, 2.7f, 3.0f
-        )
-        for (i in 0 until 6) {
-            val lx = lightPos[i * 3]; val ly = lightPos[i * 3 + 1]; val lz = lightPos[i * 3 + 2]
-            lamps.addBox(lx - 0.65f, ly - 0.02f, lz - 0.35f, lx + 0.65f, ly + 0.04f, lz + 0.35f, 1f)
-        }
-
-        return LevelGeometry(
-            mapId = MapId.OFFICE,
-            floorStyle = FloorStyle.WET_CONCRETE,
-            wallStyle = WallStyle.OFFICE_PLASTER,
-            baseSurface = SurfaceType.OFFICE,
-            isOutdoor = false,
-            floorMesh = floor.build(),
-            wallMesh = walls.build(),
-            metalMesh = metal.build(),
-            lampEmissiveMesh = lamps.build(),
-            doorUnitMesh = buildUnitCubeMesh(),
-            colliders = colliders,
-            floorZones = zones,
-            doors = doors,
-            breakables = breakables,
-            lightPositions = lightPos,
-            lightBaseColors = lightCol,
-            lightCount = 6,
-            flickerLightIndex = 3,
-            skyColor = floatArrayOf(0.09f, 0.095f, 0.105f),
-            groundColor = floatArrayOf(0.045f, 0.042f, 0.040f),
-            fogColor = floatArrayOf(0.045f, 0.046f, 0.048f),
-            fogDensity = 0.042f,
-            ceilingHeight = ceilH,
-            hasRain = false,
-            playerSpawnX = 0.0f,
-            playerSpawnZ = 14.8f,
-            playerSpawnYaw = 0.0f,
-            enemySpawns = listOf(
-                -10.2f to 4.8f, 10.2f to 4.8f, -0.4f to -1.5f, -10.5f to -8.5f,
-                10.5f to -6.8f, 0.5f to -14.2f, -12.0f to -13.5f, 11.8f to -13.5f
-            )
-        )
-    }
-
-    // --------------------------------------------------------------------------
-    // MAP 4: EXPANDED NIGHT COURTYARD + LOADING DOCK RAMP + GUARDHOUSE + RAIN
-    // --------------------------------------------------------------------------
-    private fun buildNightCourtyard(): LevelGeometry {
-        val floor = MeshAccumulator()
-        val walls = MeshAccumulator()
-        val metal = MeshAccumulator()
-        val lamps = MeshAccumulator()
-        val colliders = mutableListOf<AABB>()
-        val zones = mutableListOf<FloorZone>()
-        val doors = mutableListOf<InteractiveDoor>()
-        val breakables = mutableListOf<BreakableProp>()
-
-        fun wallBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, col: Boolean = true) {
-            walls.addBox(x0, y0, z0, x1, y1, z1, 0.35f)
-            if (col) colliders.add(AABB(x0, y0, z0, x1, y1, z1))
-        }
-
-        fun parkedVan(cx: Float, cz: Float, alongZ: Boolean) {
-            if (alongZ) {
-                metal.addBox(cx - 1.05f, 0.38f, cz - 2.65f, cx + 1.05f, 1.32f, cz + 2.65f, 0.5f)
-                metal.addBox(cx - 1.00f, 1.32f, cz - 2.55f, cx + 1.00f, 2.28f, cz + 1.25f, 0.5f)
-                metal.addBox(cx - 0.96f, 1.32f, cz + 1.25f, cx + 0.96f, 1.98f, cz + 1.75f, 0.5f)
-                for (wz in listOf(cz - 1.65f, cz + 1.65f)) {
-                    metal.addCylinder(cx - 1.12f, 0.38f, wz, cx - 0.85f, 0.38f, wz, 0.38f, 0.38f, 12)
-                    metal.addCylinder(cx + 0.85f, 0.38f, wz, cx + 1.12f, 0.38f, wz, 0.38f, 0.38f, 12)
-                }
-                lamps.addBox(cx - 0.85f, 0.78f, cz + 2.64f, cx - 0.55f, 0.96f, cz + 2.70f, 1f)
-                lamps.addBox(cx + 0.55f, 0.78f, cz + 2.64f, cx + 0.85f, 0.96f, cz + 2.70f, 1f)
-                colliders.add(AABB(cx - 1.12f, 0f, cz - 2.70f, cx + 1.12f, 2.30f, cz + 2.70f))
-            } else {
-                metal.addBox(cx - 2.65f, 0.38f, cz - 1.05f, cx + 2.65f, 1.32f, cz + 1.05f, 0.5f)
-                metal.addBox(cx - 2.55f, 1.32f, cz - 1.00f, cx + 1.25f, 2.28f, cz + 1.00f, 0.5f)
-                metal.addBox(cx + 1.25f, 1.32f, cz - 0.96f, cx + 1.75f, 1.98f, cz + 0.96f, 0.5f)
-                for (wx in listOf(cx - 1.65f, cx + 1.65f)) {
-                    metal.addCylinder(wx, 0.38f, cz - 1.12f, wx, 0.38f, cz - 0.85f, 0.38f, 0.38f, 12)
-                    metal.addCylinder(wx, 0.38f, cz + 0.85f, wx, 0.38f, cz + 1.12f, 0.38f, 0.38f, 12)
-                }
-                lamps.addBox(cx + 2.64f, 0.78f, cz - 0.85f, cx + 2.70f, 0.96f, cz - 0.55f, 1f)
-                lamps.addBox(cx + 2.64f, 0.78f, cz + 0.55f, cx + 2.70f, 0.96f, cz + 0.85f, 1f)
-                colliders.add(AABB(cx - 2.70f, 0f, cz - 1.12f, cx + 2.70f, 2.30f, cz + 1.12f))
+        fun addCeilingLamps(lightPos: FloatArray, count: Int) {
+            for (i in 0 until count) {
+                val lx = lightPos[i * 3]; val ly = lightPos[i * 3 + 1]; val lz = lightPos[i * 3 + 2]
+                metalBox(lx - 0.85f, ly + 0.04f, lz - 0.20f, lx + 0.85f, ly + 0.18f, lz + 0.20f, col = false)
+                lamps.addBox(lx - 0.75f, ly - 0.04f, lz - 0.12f, lx + 0.75f, ly + 0.04f, lz + 0.12f, 1f)
             }
         }
 
@@ -670,111 +268,621 @@ object LevelBuilder {
             colliders.add(AABB(px - 0.18f, 0f, pz - 0.18f, px + 0.18f, 5.8f, pz + 0.18f))
         }
 
-        val halfW = 22.0f
-        val wallH = 5.4f
-
-        floor.addQuad(
-            -halfW, 0f, halfW, 0f, 0f,
-            halfW, 0f, halfW, 18f, 0f,
-            halfW, 0f, -halfW, 18f, 18f,
-            -halfW, 0f, -halfW, 0f, 18f,
-            0f, 1f, 0f, 1f, 0f, 0f
+        fun finish(
+            mapId: MapId,
+            floorStyle: FloorStyle,
+            wallStyle: WallStyle,
+            baseSurf: SurfaceType,
+            lightPos: FloatArray,
+            lightCol: FloatArray,
+            lightCount: Int,
+            flickerIdx: Int,
+            sky: FloatArray,
+            ground: FloatArray,
+            fog: FloatArray,
+            fogDensity: Float,
+            hasRain: Boolean,
+            spawnX: Float,
+            spawnZ: Float,
+            sectors: List<List<Pair<Float, Float>>>
+        ): LevelGeometry = LevelGeometry(
+            mapId = mapId, floorStyle = floorStyle, wallStyle = wallStyle, baseSurface = baseSurf,
+            isOutdoor = !indoor,
+            floorMesh = floor.build(), wallMesh = walls.build(), metalMesh = metal.build(),
+            lampEmissiveMesh = lamps.build(), doorUnitMesh = buildUnitCubeMesh(),
+            colliders = colliders, floorZones = zones, doors = doors, breakables = breakables, ammoCrates = crates,
+            lightPositions = lightPos, lightBaseColors = lightCol, lightCount = lightCount, flickerLightIndex = flickerIdx,
+            skyColor = sky, groundColor = ground, fogColor = fog, fogDensity = fogDensity,
+            ceilingHeight = if (indoor) ceilH else 0f, hasRain = hasRain,
+            playerSpawnX = spawnX, playerSpawnZ = spawnZ, playerSpawnYaw = 0f,
+            sectors = sectors
         )
+    }
 
-        wallBox(-halfW - 0.6f, 0f, -halfW, -halfW, wallH, halfW)
-        wallBox(halfW, 0f, -halfW, halfW + 0.6f, wallH, halfW)
-        wallBox(-halfW, 0f, -halfW - 0.6f, halfW, wallH, -halfW)
-        wallBox(-halfW, 0f, halfW, halfW, wallH, halfW + 0.6f)
+    // --------------------------------------------------------------------------
+    // MAP 1: ABANDONED INDUSTRIAL COMPLEX (Huge 52x56m Factory + Catwalks + 4 Sectors)
+    // --------------------------------------------------------------------------
+    private fun buildIndustrialComplex(): LevelGeometry {
+        val c = BuilderCtx(26f, 28f, 6.2f, indoor = true)
 
-        // Elevated concrete loading dock on North side (Y = 1.25m) with walkable ramp!
-        wallBox(-14.0f, 0f, -21.8f, 14.0f, 1.25f, -16.8f, col = false)
-        zones.add(FloorZone(-14.0f, 14.0f, -21.8f, -16.8f, 1.25f, 1.25f, 0, SurfaceType.CONCRETE))
-        // Loading dock ramp on East side
-        for (s in 0 until 6) {
-            val t0 = s / 6f; val t1 = (s + 1) / 6f
-            wallBox(14.0f + t0 * 3.8f, 0f, -20.5f, 14.0f + t1 * 3.8f, (1f - t0) * 1.25f, -17.0f, col = false)
+        // Structural columns & overhead pipework
+        for (px in listOf(-14f, 0f, 14f)) {
+            for (pz in listOf(-16f, -4f, 8f, 18f)) {
+                c.wallBox(px - 0.55f, 0f, pz - 0.55f, px + 0.55f, 6.2f, pz + 0.55f)
+            }
         }
-        zones.add(FloorZone(14.0f, 17.8f, -20.5f, -17.0f, 1.25f, 0.0f, 1, SurfaceType.CONCRETE))
+        for (zb in listOf(-18f, -6f, 6f, 18f)) {
+            c.wallBox(-26f, 5.6f, zb - 0.35f, 26f, 6.2f, zb + 0.35f, col = false)
+            c.metal.addCylinder(-26f, 5.35f, zb + 0.45f, 26f, 5.35f, zb + 0.45f, 0.09f, 0.09f, 8)
+        }
 
-        // Walk-in Guardhouse with interactive door & breakable window
-        wallBox(-15.5f, 0f, -3.5f, -15.1f, 3.2f, 3.5f)
-        wallBox(-15.5f, 0f, -3.5f, -9.5f, 3.2f, -3.1f)
-        wallBox(-15.5f, 0f, 3.1f, -9.5f, 3.2f, 3.5f)
-        wallBox(-9.9f, 0f, -3.5f, -9.5f, 1.05f, 0.5f)
-        breakables.add(BreakableProp(AABB(-9.78f, 1.05f, -3.05f, -9.62f, 2.35f, 0.45f), isGlass = true, hp = 20))
-        wallBox(-9.9f, 2.35f, -3.5f, -9.5f, 3.2f, 3.5f, col = false)
-        doors.add(InteractiveDoor(-9.7f, 0f, 1.8f, 0.14f, 2.35f, 1.25f, slideDx = 0f, slideDz = 2.2f))
+        // West Control Room & East Foundry Partition with interactive doors & breakable glass
+        c.wallBox(-26f, 0f, 3f, -17f, 3.8f, 3.6f)
+        c.wallBox(-14.2f, 0f, 3f, -8f, 3.8f, 3.6f)
+        c.wallBox(-17f, 2.5f, 3f, -14.2f, 3.8f, 3.6f, col = false)
+        c.doors.add(InteractiveDoor(-15.6f, 0f, 3.3f, 1.35f, 2.5f, 0.15f, -2.4f, 0f))
 
-        parkedVan(-7.0f, 10.5f, alongZ = true)
-        parkedVan(7.8f, 3.2f, alongZ = true)
-        parkedVan(-1.5f, -10.8f, alongZ = false)
+        c.wallBox(6f, 0f, -6f, 12f, 3.8f, -5.4f)
+        c.wallBox(14.8f, 0f, -6f, 26f, 3.8f, -5.4f)
+        c.wallBox(12f, 2.5f, -6f, 14.8f, 3.8f, -5.4f, col = false)
+        c.doors.add(InteractiveDoor(13.4f, 0f, -5.7f, 1.35f, 2.5f, 0.15f, 2.4f, 0f))
 
-        walls.addJerseyBarrier(0.5f, 7.2f, 4.4f, 1.18f, 0.36f, 0.14f, true)
-        colliders.add(AABB(-1.7f, 0f, 6.84f, 2.7f, 1.18f, 7.56f))
-        walls.addJerseyBarrier(-3.5f, -1.8f, 4.2f, 1.18f, 0.36f, 0.14f, false)
-        colliders.add(AABB(-3.86f, 0f, -3.9f, -3.14f, 1.18f, 0.3f))
-        walls.addJerseyBarrier(10.0f, -9.5f, 4.6f, 1.18f, 0.36f, 0.14f, true)
-        colliders.add(AABB(7.7f, 0f, -9.86f, 12.3f, 1.18f, -9.14f))
+        // Central breached glass control booth
+        c.wallBox(-5f, 0f, -3f, -1.5f, 1.05f, -2.5f)
+        c.breakables.add(BreakableProp(AABB(-4.95f, 1.05f, -2.82f, -1.55f, 2.45f, -2.68f)))
 
-        metal.addBox(14.2f, 0f, 10.5f, 17.4f, 1.45f, 12.6f, 0.5f)
-        colliders.add(AABB(14.2f, 0f, 10.5f, 17.4f, 1.45f, 12.6f))
-        metal.addOilDrum(3.2f, 0f, -3.8f); colliders.add(AABB(2.86f, 0f, -4.14f, 3.54f, 0.94f, -3.46f))
-        metal.addOilDrum(3.9f, 0f, -4.2f); colliders.add(AABB(3.56f, 0f, -4.54f, 4.24f, 0.94f, -3.86f))
+        // North Elevated Steel Catwalk & Walkable Stairs (Y = 2.4m)
+        c.addStairsZ(-22f, -19.2f, -16f, -21.5f, 2.4f, SurfaceType.METAL)
+        c.metalBox(-22f, 2.22f, -27.2f, 18f, 2.4f, -21.5f, col = false)
+        c.metalBox(-19.2f, 2.4f, -21.65f, 18f, 3.25f, -21.5f, col = false)
+        c.zones.add(FloorZone(-22f, 18f, -27.2f, -21.5f, 2.4f, 2.4f, 0, SurfaceType.METAL))
 
-        streetLamp(-17.5f, 9.5f, 1.5f)
-        streetLamp(17.5f, 7.5f, -1.5f)
-        streetLamp(-17.5f, -8.5f, 1.5f)
-        streetLamp(17.5f, -10.5f, -1.5f)
+        // Factory shelves, containers, barrels, Jersey barriers & debris
+        c.metalBox(-23f, 0f, 10f, -19.5f, 2.8f, 19f)
+        c.metalBox(18f, 0f, -19f, 22f, 2.8f, -10f)
+        c.shelf(-9f, 12f, true); c.shelf(-9f, -10f, true); c.shelf(9f, 10f, false); c.shelf(9f, -14f, true)
+        c.barrier(0f, 11f, 5.4f, true); c.barrier(-5f, -12f, 4.8f, true); c.barrier(6f, 2f, 4.6f, false)
+        c.drum(-4f, 15f); c.drum(-4.8f, 15.5f); c.drum(12f, 4f); c.drum(12.7f, 4.5f)
+        c.debris(-12f, -2f); c.debris(4f, -16f)
 
-        val lightPos = floatArrayOf(
-            -16.0f, 5.75f, 9.5f,
-            16.0f, 5.75f, 7.5f,
-            -16.0f, 5.75f, -8.5f,
-            16.0f, 5.75f, -10.5f,
-            0.0f, 4.5f, -18.0f,
-            0f, 0f, 0f
+        // Tactical Ammo Resupply Crates for 10-15 min operation
+        c.ammoCrate(-18f, 0f, 18f)
+        c.ammoCrate(16f, 0f, -2f)
+        c.ammoCrate(-4f, 2.4f, -24.5f)
+
+        val lPos = floatArrayOf(-12f, 5.7f, 14f, 12f, 5.7f, 14f, -12f, 5.7f, -6f, 12f, 5.7f, -8f, 0f, 5.7f, -22f, 0f, 5.7f, 2f)
+        val lCol = floatArrayOf(3.8f, 4.0f, 4.2f, 3.5f, 3.7f, 3.8f, 3.9f, 4.0f, 3.6f, 3.3f, 3.5f, 3.7f, 3.8f, 2.6f, 1.5f, 3.2f, 3.4f, 3.6f)
+        c.addCeilingLamps(lPos, 6)
+
+        val sectors = listOf(
+            listOf(-11f to 10f, 8f to 11f, -2f to 6f, 15f to 8f, -17f to 8f, 3f to 14f, -7f to 4f),
+            listOf(-18f to -2f, -8f to -6f, 3f to -4f, 16f to -2f, 11f to -9f, -3f to -9f, 20f to 2f),
+            listOf(-18f to -14f, -9f to -16f, 2f to -15f, 14f to -16f, 21f to -14f, -4f to -19f, 8f to -20f),
+            listOf(-15f to -23f, -5f to -24f, 6f to -24f, 15f to -23f, -19f to -19f, 19f to -21f, 0f to -14f)
         )
-        val lightCol = floatArrayOf(
-            5.5f, 3.3f, 1.3f,
-            5.1f, 3.1f, 1.2f,
-            5.3f, 3.2f, 1.2f,
-            4.8f, 2.9f, 1.3f,
-            3.2f, 3.6f, 4.0f,
-            0f, 0f, 0f
+
+        return c.finish(
+            MapId.INDUSTRIAL, FloorStyle.WET_CONCRETE, WallStyle.CONCRETE, SurfaceType.CONCRETE,
+            lPos, lCol, 6, 2,
+            floatArrayOf(0.11f, 0.13f, 0.16f), floatArrayOf(0.045f, 0.048f, 0.052f), floatArrayOf(0.048f, 0.054f, 0.062f),
+            0.030f, false, 0f, 24f, sectors
+        )
+    }
+
+    // --------------------------------------------------------------------------
+    // MAP 2: RESIDENTIAL APARTMENT BLOCK (Apartments, Stairwell, Elevator Lobby)
+    // --------------------------------------------------------------------------
+    private fun buildResidentialApartments(): LevelGeometry {
+        val c = BuilderCtx(20f, 26f, 5.6f, indoor = true)
+
+        // Central stairwell corridor (X in [-4, 4]) + apartments on West & East wings
+        c.wallBox(-4.4f, 0f, -26f, -3.9f, 3.4f, -14f)
+        c.wallBox(-4.4f, 0f, -11.5f, -3.9f, 3.4f, 2f)
+        c.wallBox(-4.4f, 0f, 4.5f, -3.9f, 3.4f, 18f)
+        c.doors.add(InteractiveDoor(-4.15f, 0f, 3.25f, 0.14f, 2.4f, 1.2f, 0f, 2.2f))
+        c.doors.add(InteractiveDoor(-4.15f, 0f, -12.75f, 0.14f, 2.4f, 1.2f, 0f, -2.2f))
+
+        c.wallBox(3.9f, 0f, -26f, 4.4f, 3.4f, -10f)
+        c.wallBox(3.9f, 0f, -7.5f, 4.4f, 3.4f, 6f)
+        c.wallBox(3.9f, 0f, 8.5f, 4.4f, 3.4f, 18f)
+        c.doors.add(InteractiveDoor(4.15f, 0f, 7.25f, 0.14f, 2.4f, 1.2f, 0f, 2.2f))
+        c.doors.add(InteractiveDoor(4.15f, 0f, -8.75f, 0.14f, 2.4f, 1.2f, 0f, -2.2f))
+
+        // Apartment room dividers with doors & living-room glass partitions
+        c.wallBox(-20f, 0f, -4f, -12f, 3.4f, -3.5f)
+        c.wallBox(-9.5f, 0f, -4f, -4.4f, 3.4f, -3.5f)
+        c.wallBox(4.4f, 0f, -1f, 11.5f, 3.4f, -0.5f)
+        c.wallBox(14f, 0f, -1f, 20f, 3.4f, -0.5f)
+        c.breakables.add(BreakableProp(AABB(-12f, 0.9f, -3.82f, -9.5f, 2.3f, -3.68f)))
+
+        // Upper 2nd-floor apartment mezzanine & concrete stairwell at North end
+        c.addStairsZ(-2.6f, 2.6f, -15f, -20.5f, 2.3f, SurfaceType.CONCRETE)
+        c.wallBox(-18f, 2.1f, -25.6f, 18f, 2.3f, -20.5f, col = false)
+        c.zones.add(FloorZone(-18f, 18f, -25.6f, -20.5f, 2.3f, 2.3f, 0, SurfaceType.OFFICE))
+
+        // Apartment furniture: beds, shelves, elevator shafts, debris
+        c.bed(-14f, 10f, true); c.bed(-14f, -11f, false); c.bed(14f, 11f, true); c.bed(14f, -12f, false)
+        c.shelf(-17f, 2f, false); c.shelf(17f, 4f, false); c.shelf(-10f, -15f, true)
+        c.metalBox(-2.2f, 0f, 12f, 2.2f, 3.2f, 14.2f) // Elevator shaft core
+        c.debris(0f, 4f); c.debris(-11f, 6f); c.debris(11f, -6f)
+
+        c.ammoCrate(0f, 0f, 18f); c.ammoCrate(-15f, 0f, -1f); c.ammoCrate(12f, 2.3f, -23f)
+
+        val lPos = floatArrayOf(0f, 3.2f, 16f, 0f, 3.2f, 0f, -12f, 3.2f, 9f, 12f, 3.2f, 9f, -12f, 3.2f, -12f, 12f, 3.2f, -12f)
+        val lCol = floatArrayOf(3.2f, 2.8f, 2.2f, 3.4f, 2.9f, 2.3f, 3.0f, 2.6f, 2.0f, 2.8f, 2.7f, 2.4f, 3.5f, 1.8f, 1.2f, 2.9f, 2.8f, 2.5f)
+        c.addCeilingLamps(lPos, 6)
+
+        val sectors = listOf(
+            listOf(-10f to 12f, 10f to 12f, -1f to 8f, -14f to 5f, 14f to 5f, 2f to 2f),
+            listOf(-12f to -1f, 12f to -3f, -1f to -6f, -16f to -8f, 15f to -9f, 1f to -11f),
+            listOf(-12f to -16f, 12f to -16f, -16f to -18f, 16f to -18f, 0f to -18f, -6f to -15f),
+            listOf(-12f to -23f, 0f to -23f, 12f to -23f, -6f to -22f, 6f to -22f, 15f to -24f)
         )
 
-        return LevelGeometry(
-            mapId = MapId.COURTYARD,
-            floorStyle = FloorStyle.WET_ASPHALT,
-            wallStyle = WallStyle.CONCRETE,
-            baseSurface = SurfaceType.ASPHALT,
-            isOutdoor = true,
-            floorMesh = floor.build(),
-            wallMesh = walls.build(),
-            metalMesh = metal.build(),
-            lampEmissiveMesh = lamps.build(),
-            doorUnitMesh = buildUnitCubeMesh(),
-            colliders = colliders,
-            floorZones = zones,
-            doors = doors,
-            breakables = breakables,
-            lightPositions = lightPos,
-            lightBaseColors = lightCol,
-            lightCount = 5,
-            flickerLightIndex = 1,
-            skyColor = floatArrayOf(0.08f, 0.11f, 0.17f),
-            groundColor = floatArrayOf(0.03f, 0.035f, 0.045f),
-            fogColor = floatArrayOf(0.030f, 0.040f, 0.058f),
-            fogDensity = 0.030f,
-            ceilingHeight = 0.0f,
-            hasRain = true,
-            playerSpawnX = 0.5f,
-            playerSpawnZ = 18.2f,
-            playerSpawnYaw = 0.0f,
-            enemySpawns = listOf(
-                -12.0f to 6.5f, 12.5f to 4.5f, -0.5f to -4.2f, 13.0f to -6.0f,
-                -10.0f to -13.0f, 5.5f to -14.5f, -12.5f to 0.0f, 1.5f to -15.5f
-            )
+        return c.finish(
+            MapId.APARTMENTS, FloorStyle.WET_CONCRETE, WallStyle.BRICK, SurfaceType.OFFICE,
+            lPos, lCol, 6, 4,
+            floatArrayOf(0.09f, 0.085f, 0.08f), floatArrayOf(0.04f, 0.038f, 0.036f), floatArrayOf(0.042f, 0.040f, 0.038f),
+            0.038f, false, 0f, 22.5f, sectors
+        )
+    }
+
+    // --------------------------------------------------------------------------
+    // MAP 3: NIGHT CITY BLOCK (Streets, Enterable Corner Buildings, Cars, Rain)
+    // --------------------------------------------------------------------------
+    private fun buildNightCityBlock(): LevelGeometry {
+        val c = BuilderCtx(28f, 28f, 0f, indoor = false)
+
+        // 4 Corner Enterable Buildings creating a city crossroad + alleyways
+        // SW Corner Store (enterable with doorway & breakable storefront glass!)
+        c.wallBox(-24f, 0f, 6f, -10f, 4.4f, 6.5f)
+        c.wallBox(-24f, 0f, 6f, -23.5f, 4.4f, 20f)
+        c.wallBox(-24f, 0f, 19.5f, -10f, 4.4f, 20f)
+        c.wallBox(-10.5f, 0f, 6f, -10f, 1.0f, 14f)
+        c.breakables.add(BreakableProp(AABB(-10.32f, 1.0f, 6.6f, -10.18f, 2.8f, 13.8f)))
+        c.doors.add(InteractiveDoor(-10.25f, 0f, 16.5f, 0.15f, 2.5f, 1.3f, 0f, 2.3f))
+
+        // NE Corner Building
+        c.wallBox(10f, 0f, -20f, 24f, 4.6f, -19.5f)
+        c.wallBox(23.5f, 0f, -20f, 24f, 4.6f, -6f)
+        c.wallBox(10f, 0f, -6.5f, 24f, 4.6f, -6f)
+        c.wallBox(10f, 0f, -20f, 10.5f, 4.6f, -12f)
+        c.doors.add(InteractiveDoor(10.25f, 0f, -9.2f, 0.15f, 2.5f, 1.3f, 0f, -2.3f))
+
+        // NW & SE Alleyway Buildings
+        c.wallBox(-24f, 0f, -22f, -11f, 5.2f, -10f)
+        c.wallBox(12f, 0f, 10f, 24f, 5.0f, 21f)
+
+        // Parked cars & police roadblocks along the wet city avenues
+        c.car(-4.5f, 14f, true); c.car(4.8f, 9f, true); c.car(-5.5f, -4f, false); c.car(5.2f, -13f, true); c.car(-15f, -2f, false)
+        c.barrier(0f, 4f, 4.6f, true); c.barrier(0f, -10f, 4.6f, true); c.barrier(-14f, 0f, 4.0f, false)
+        c.drum(9f, 4f); c.drum(9.7f, 4.4f); c.debris(-3f, -16f)
+
+        c.ammoCrate(-16f, 0f, 13f); c.ammoCrate(16f, 0f, -13f); c.ammoCrate(0f, 0f, -24f)
+
+        // Tall sodium-vapor & cool LED streetlamps
+        c.streetLamp(-9f, 18f, 1.8f); c.streetLamp(9f, 12f, -1.8f)
+        c.streetLamp(-9f, -4f, 1.8f); c.streetLamp(9f, -8f, -1.8f)
+        c.streetLamp(-9f, -20f, 1.8f); c.streetLamp(9f, -22f, -1.8f)
+
+        val lPos = floatArrayOf(-7.2f, 5.75f, 18f, 7.2f, 5.75f, 12f, -7.2f, 5.75f, -4f, 7.2f, 5.75f, -8f, -7.2f, 5.75f, -20f, 7.2f, 5.75f, -22f)
+        val lCol = floatArrayOf(5.4f, 3.2f, 1.3f, 4.8f, 3.0f, 1.3f, 4.2f, 4.6f, 5.2f, 5.2f, 3.1f, 1.2f, 5.0f, 3.0f, 1.3f, 4.0f, 4.5f, 5.2f)
+
+        val sectors = listOf(
+            listOf(-6f to 16f, 6f to 14f, -15f to 12f, 2f to 7f, -4f to 3f, 8f to 4f),
+            listOf(-15f to -1f, -3f to -3f, 6f to -2f, 16f to 2f, -7f to -8f, 3f to -8f),
+            listOf(15f to -11f, 18f to -16f, 4f to -15f, -4f to -16f, -12f to -18f, 10f to -18f),
+            listOf(-18f to -25f, -6f to -24f, 5f to -24f, 17f to -24f, 0f to -21f, -11f to -23f)
+        )
+
+        return c.finish(
+            MapId.CITY_NIGHT, FloorStyle.WET_ASPHALT, WallStyle.BRICK, SurfaceType.ASPHALT,
+            lPos, lCol, 6, 1,
+            floatArrayOf(0.08f, 0.11f, 0.17f), floatArrayOf(0.03f, 0.035f, 0.045f), floatArrayOf(0.028f, 0.038f, 0.055f),
+            0.026f, true, 0f, 24.5f, sectors
+        )
+    }
+
+    // --------------------------------------------------------------------------
+    // MAP 4: UNDERGROUND PARKING GARAGE (Huge Multi-Level Deck, Ramps, Cars)
+    // --------------------------------------------------------------------------
+    private fun buildUndergroundParking(): LevelGeometry {
+        val c = BuilderCtx(26f, 28f, 4.8f, indoor = true)
+
+        // Concrete garage pillar grid
+        for (px in listOf(-16f, -6f, 6f, 16f)) {
+            for (pz in listOf(-18f, -8f, 2f, 12f)) {
+                c.wallBox(px - 0.55f, 0f, pz - 0.55f, px + 0.55f, 4.8f, pz + 0.55f)
+            }
+        }
+
+        // Security booth with breakable glass & door near entrance
+        c.wallBox(-24f, 0f, 14f, -18f, 3.2f, 14.5f)
+        c.wallBox(-18.5f, 0f, 14f, -18f, 1.0f, 20f)
+        c.breakables.add(BreakableProp(AABB(-18.32f, 1.0f, 14.6f, -18.18f, 2.4f, 19.8f)))
+        c.doors.add(InteractiveDoor(-20.5f, 0f, 20.2f, 1.25f, 2.4f, 0.15f, -2.2f, 0f))
+
+        // Upper Parking Ramp & Mezzanine Deck at North End (Y = 2.0m)
+        c.addStairsZ(-23f, -18.5f, -12f, -18.5f, 2.0f, SurfaceType.CONCRETE)
+        c.wallBox(-23f, 1.82f, -27.2f, 22f, 2.0f, -18.5f, col = false)
+        c.zones.add(FloorZone(-23f, 22f, -27.2f, -18.5f, 2.0f, 2.0f, 0, SurfaceType.CONCRETE))
+
+        // Rows of parked cars providing realistic vehicular cover!
+        c.car(-11f, 14f, false); c.car(-11f, 6f, false); c.car(-11f, -4f, false); c.car(-11f, -13f, false)
+        c.car(11f, 14f, false); c.car(11f, 5f, false); c.car(11f, -5f, false); c.car(11f, -14f, false)
+        c.car(0f, 7f, true); c.car(0f, -9f, true)
+        c.barrier(0f, 16f, 5.0f, true); c.barrier(0f, -1f, 4.6f, true)
+
+        c.ammoCrate(-21f, 0f, 17f); c.ammoCrate(21f, 0f, -2f); c.ammoCrate(0f, 2.0f, -24f)
+
+        val lPos = floatArrayOf(-11f, 4.5f, 15f, 11f, 4.5f, 15f, 0f, 4.5f, 2f, -11f, 4.5f, -10f, 11f, 4.5f, -10f, 0f, 4.5f, -22f)
+        val lCol = floatArrayOf(3.4f, 3.6f, 3.2f, 3.4f, 3.6f, 3.2f, 3.8f, 3.9f, 3.6f, 3.2f, 3.5f, 3.1f, 3.6f, 2.2f, 1.2f, 3.4f, 3.6f, 3.8f)
+        c.addCeilingLamps(lPos, 6)
+
+        val sectors = listOf(
+            listOf(-14f to 10f, 14f to 10f, -3f to 10f, 4f to 6f, -16f to 3f, 16f to 2f),
+            listOf(-14f to -3f, 14f to -4f, -2f to -4f, 3f to -9f, -15f to -11f, 15f to -11f),
+            listOf(-8f to -15f, 8f to -15f, 0f to -16f, -18f to -16f, 18f to -16f, 4f to -12f),
+            listOf(-15f to -23f, -4f to -23f, 6f to -23f, 16f to -23f, 0f to -25f, 12f to -21f)
+        )
+
+        return c.finish(
+            MapId.PARKING, FloorStyle.WET_CONCRETE, WallStyle.CONCRETE, SurfaceType.CONCRETE,
+            lPos, lCol, 6, 4,
+            floatArrayOf(0.08f, 0.09f, 0.10f), floatArrayOf(0.035f, 0.038f, 0.040f), floatArrayOf(0.038f, 0.042f, 0.046f),
+            0.034f, false, 0f, 24f, sectors
+        )
+    }
+
+    // --------------------------------------------------------------------------
+    // MAP 5: OFFICE COMPLEX (Large Multi-Room Offices, Glass Conference, Servers)
+    // --------------------------------------------------------------------------
+    private fun buildOfficeComplex(): LevelGeometry {
+        val c = BuilderCtx(22f, 24f, 3.6f, indoor = true)
+
+        // Central spine corridor with conference rooms & server wings
+        c.wallBox(-5.2f, 0f, -24f, -4.7f, 3.6f, -13f)
+        c.wallBox(-5.2f, 0f, -10.5f, -4.7f, 3.6f, 3f)
+        c.wallBox(-5.2f, 0f, 5.5f, -4.7f, 3.6f, 16f)
+        c.doors.add(InteractiveDoor(-4.95f, 0f, 4.25f, 0.14f, 2.4f, 1.25f, 0f, 2.2f))
+        c.doors.add(InteractiveDoor(-4.95f, 0f, -11.75f, 0.14f, 2.4f, 1.25f, 0f, -2.2f))
+
+        c.wallBox(4.7f, 0f, -24f, 5.2f, 3.6f, -11f)
+        c.wallBox(4.7f, 0f, -8.5f, 5.2f, 3.6f, 4f)
+        c.wallBox(4.7f, 0f, 6.5f, 5.2f, 3.6f, 16f)
+        c.doors.add(InteractiveDoor(4.95f, 0f, 5.25f, 0.14f, 2.4f, 1.25f, 0f, 2.2f))
+        c.doors.add(InteractiveDoor(4.95f, 0f, -9.75f, 0.14f, 2.4f, 1.25f, 0f, -2.2f))
+
+        // Breakable conference glass walls
+        c.wallBox(-22f, 0f, -4.5f, -13f, 3.6f, -4.0f)
+        c.wallBox(-13f, 0f, -4.5f, -5.2f, 1.0f, -4.0f)
+        c.breakables.add(BreakableProp(AABB(-12.95f, 1.0f, -4.32f, -5.25f, 2.5f, -4.18f)))
+
+        c.wallBox(5.2f, 0f, -2.5f, 12f, 1.0f, -2.0f)
+        c.breakables.add(BreakableProp(AABB(5.25f, 1.0f, -2.32f, 11.95f, 2.5f, -2.18f)))
+        c.wallBox(14.5f, 0f, -2.5f, 22f, 3.6f, -2.0f)
+
+        // Reception, server racks & office shelving
+        c.wallBox(-2.2f, 0f, 8.5f, 2.2f, 1.15f, 9.2f)
+        c.metalBox(-1.6f, 0f, -5f, 1.6f, 2.4f, -3.8f)
+        c.metalBox(-1.6f, 0f, -14f, 1.6f, 2.4f, -12.8f)
+        c.shelf(-13f, 8f, true); c.shelf(-13f, 1f, true); c.shelf(-14f, -12f, true)
+        c.shelf(13f, 8f, true); c.shelf(13f, -10f, false); c.shelf(15f, -18f, true)
+
+        c.ammoCrate(0f, 0f, 16f); c.ammoCrate(-18f, 0f, 0f); c.ammoCrate(18f, 0f, -16f)
+
+        val lPos = floatArrayOf(0f, 3.4f, 13f, 0f, 3.4f, -8f, -13f, 3.4f, 7f, -13f, 3.4f, -13f, 13f, 3.4f, 7f, 13f, 3.4f, -13f)
+        val lCol = floatArrayOf(3.2f, 3.0f, 2.6f, 3.0f, 2.9f, 2.6f, 2.8f, 3.0f, 3.1f, 3.5f, 1.6f, 1.1f, 2.9f, 3.0f, 2.7f, 2.7f, 2.9f, 3.2f)
+        c.addCeilingLamps(lPos, 6)
+
+        val sectors = listOf(
+            listOf(-11f to 11f, 11f to 11f, 0f to 5f, -15f to 3f, 15f to 3f, -2f to 1f),
+            listOf(-12f to -2f, 12f to -4f, 0f to -8f, -16f to -9f, 16f to -8f, 2f to -11f),
+            listOf(-12f to -16f, 12f to -16f, 0f to -18f, -17f to -19f, 17f to -19f, -6f to -21f),
+            listOf(6f to -21f, 0f to -22f, -14f to -22f, 14f to -22f, -8f to -14f, 8f to -14f)
+        )
+
+        return c.finish(
+            MapId.OFFICE, FloorStyle.WET_CONCRETE, WallStyle.OFFICE_PLASTER, SurfaceType.OFFICE,
+            lPos, lCol, 6, 3,
+            floatArrayOf(0.09f, 0.095f, 0.105f), floatArrayOf(0.045f, 0.042f, 0.040f), floatArrayOf(0.044f, 0.046f, 0.048f),
+            0.036f, false, 0f, 20.5f, sectors
+        )
+    }
+
+    // --------------------------------------------------------------------------
+    // MAP 6: COUNTRYSIDE COMPOUND (Outdoor Estate, Main House, Garage, Yard)
+    // --------------------------------------------------------------------------
+    private fun buildCountrysideCompound(): LevelGeometry {
+        val c = BuilderCtx(28f, 28f, 0f, indoor = false)
+
+        // Main 2-room farmhouse / estate house in North-Center
+        c.wallBox(-12f, 0f, -22f, 12f, 4.0f, -21.5f)
+        c.wallBox(-12f, 0f, -22f, -11.5f, 4.0f, -8f)
+        c.wallBox(11.5f, 0f, -22f, 12f, 4.0f, -8f)
+        c.wallBox(-12f, 0f, -8.5f, -2.5f, 4.0f, -8f)
+        c.wallBox(2.5f, 0f, -8.5f, 12f, 4.0f, -8f)
+        c.doors.add(InteractiveDoor(0f, 0f, -8.25f, 1.4f, 2.5f, 0.15f, 2.5f, 0f))
+        c.breakables.add(BreakableProp(AABB(-9f, 1.0f, -8.32f, -4.5f, 2.4f, -8.18f)))
+        c.bed(-8f, -16f, true); c.shelf(7f, -17f, true)
+
+        // West Garage & East Barn Outbuilding
+        c.wallBox(-24f, 0f, 2f, -15f, 3.6f, 2.5f)
+        c.wallBox(-24f, 0f, 2f, -23.5f, 3.6f, 14f)
+        c.wallBox(-24f, 0f, 13.5f, -15f, 3.6f, 14f)
+        c.car(-19.5f, 8f, false)
+
+        c.wallBox(15f, 0f, -2f, 24f, 3.6f, -1.5f)
+        c.wallBox(23.5f, 0f, -2f, 24f, 3.6f, 12f)
+        c.wallBox(15f, 0f, 11.5f, 24f, 3.6f, 12f)
+        c.shelf(20f, 5f, false)
+
+        // Yard cover: parked vehicles, concrete walls, barrels, debris
+        c.car(-4f, 12f, true); c.car(7f, 4f, false)
+        c.barrier(0f, 5f, 5.2f, true); c.barrier(-8f, -2f, 4.4f, false); c.barrier(9f, -15f, 4.2f, false)
+        c.drum(-12f, 6f); c.drum(-12.7f, 6.4f); c.debris(4f, 14f)
+
+        c.ammoCrate(-18f, 0f, 11f); c.ammoCrate(19f, 0f, 2f); c.ammoCrate(0f, 0f, -19f)
+
+        c.streetLamp(-13f, 16f, 1.6f); c.streetLamp(13f, 14f, -1.6f)
+        c.streetLamp(-13f, -4f, 1.6f); c.streetLamp(13f, -4f, -1.6f)
+
+        val lPos = floatArrayOf(-11.4f, 5.75f, 16f, 11.4f, 5.75f, 14f, -11.4f, 5.75f, -4f, 11.4f, 5.75f, -4f, 0f, 3.6f, -15f, 0f, 0f, 0f)
+        val lCol = floatArrayOf(4.6f, 3.6f, 2.2f, 4.4f, 3.4f, 2.1f, 4.5f, 3.5f, 2.0f, 4.2f, 3.3f, 2.0f, 3.8f, 3.0f, 1.8f, 0f, 0f, 0f)
+
+        val sectors = listOf(
+            listOf(-12f to 12f, 10f to 10f, -3f to 8f, 17f to 6f, -17f to 5f, 4f to 2f),
+            listOf(-15f to -3f, -4f to -3f, 6f to -3f, 17f to -5f, -9f to -6f, 9f to -6f),
+            listOf(-7f to -12f, 0f to -13f, 7f to -12f, -8f to -18f, 8f to -18f, 0f to -19f),
+            listOf(-18f to -18f, 18f to -18f, -15f to -24f, 0f to -25f, 15f to -24f, 6f to -24f)
+        )
+
+        return c.finish(
+            MapId.COUNTRYSIDE, FloorStyle.WET_ASPHALT, WallStyle.BRICK, SurfaceType.ASPHALT,
+            lPos, lCol, 5, 2,
+            floatArrayOf(0.10f, 0.13f, 0.17f), floatArrayOf(0.04f, 0.048f, 0.038f), floatArrayOf(0.038f, 0.046f, 0.056f),
+            0.025f, false, 0f, 24f, sectors
+        )
+    }
+
+    // --------------------------------------------------------------------------
+    // BONUS MAP 7: ABANDONED HOSPITAL (Clinical Wards, OR Wing, Morgue)
+    // --------------------------------------------------------------------------
+    private fun buildAbandonedHospital(): LevelGeometry {
+        val c = BuilderCtx(22f, 26f, 3.8f, indoor = true)
+
+        // Central hospital corridor + side patient wards
+        c.wallBox(-4.6f, 0f, -26f, -4.1f, 3.8f, -12f)
+        c.wallBox(-4.6f, 0f, -9.5f, -4.1f, 3.8f, 4f)
+        c.wallBox(-4.6f, 0f, 6.5f, -4.1f, 3.8f, 18f)
+        c.doors.add(InteractiveDoor(-4.35f, 0f, 5.25f, 0.14f, 2.4f, 1.2f, 0f, 2.2f))
+        c.doors.add(InteractiveDoor(-4.35f, 0f, -10.75f, 0.14f, 2.4f, 1.2f, 0f, -2.2f))
+
+        c.wallBox(4.1f, 0f, -26f, 4.6f, 3.8f, -10f)
+        c.wallBox(4.1f, 0f, -7.5f, 4.6f, 3.8f, 6f)
+        c.wallBox(4.1f, 0f, 8.5f, 4.6f, 3.8f, 18f)
+        c.doors.add(InteractiveDoor(4.35f, 0f, 7.25f, 0.14f, 2.4f, 1.2f, 0f, 2.2f))
+
+        // Operating room observation glass & stretchers/hospital beds
+        c.wallBox(-22f, 0f, -3f, -12f, 3.8f, -2.5f)
+        c.breakables.add(BreakableProp(AABB(-12f, 1.0f, -2.82f, -4.6f, 2.5f, -2.68f)))
+
+        c.bed(-14f, 12f, false); c.bed(-14f, 7f, false); c.bed(-14f, -10f, true); c.bed(-14f, -18f, true)
+        c.bed(14f, 12f, false); c.bed(14f, 5f, false); c.bed(14f, -12f, true); c.bed(0f, -2f, true)
+        c.shelf(-19f, 1f, false); c.shelf(19f, -4f, false)
+        c.debris(0f, 10f); c.debris(-10f, -15f)
+
+        c.ammoCrate(0f, 0f, 19f); c.ammoCrate(-17f, 0f, -5f); c.ammoCrate(17f, 0f, -18f)
+
+        val lPos = floatArrayOf(0f, 3.55f, 16f, 0f, 3.55f, 0f, 0f, 3.55f, -16f, -13f, 3.55f, 8f, 13f, 3.55f, 8f, -13f, 3.55f, -14f)
+        val lCol = floatArrayOf(2.6f, 3.6f, 3.3f, 2.5f, 3.5f, 3.2f, 3.6f, 1.2f, 1.0f, 2.4f, 3.4f, 3.1f, 2.5f, 3.4f, 3.2f, 2.4f, 3.5f, 3.0f)
+        c.addCeilingLamps(lPos, 6)
+
+        val sectors = listOf(
+            listOf(-10f to 13f, 10f to 13f, 0f to 8f, -15f to 4f, 15f to 4f, 1f to 2f),
+            listOf(-12f to -4f, 12f to -4f, -1f to -6f, -16f to -11f, 16f to -10f, 1f to -13f),
+            listOf(-12f to -18f, 12f to -18f, 0f to -20f, -17f to -22f, 17f to -22f, -6f to -23f)
+        )
+
+        return c.finish(
+            MapId.HOSPITAL, FloorStyle.WET_CONCRETE, WallStyle.HOSPITAL_TILE, SurfaceType.OFFICE,
+            lPos, lCol, 6, 2,
+            floatArrayOf(0.07f, 0.11f, 0.10f), floatArrayOf(0.03f, 0.045f, 0.042f), floatArrayOf(0.028f, 0.042f, 0.040f),
+            0.040f, false, 0f, 22.5f, sectors
+        )
+    }
+
+    // --------------------------------------------------------------------------
+    // BONUS MAP 8: METRO STATION & TUNNELS (Vaulted Arch, Train, Service Corridor)
+    // --------------------------------------------------------------------------
+    private fun buildMetroStation(): LevelGeometry {
+        val c = BuilderCtx(13f, 30f, 4.6f, indoor = true)
+
+        // West maintenance flanking corridor with 2 sliding doors
+        c.wallBox(-8.2f, 0f, -30f, -7.7f, 4.6f, -14f)
+        c.wallBox(-8.2f, 0f, -11.4f, -7.7f, 4.6f, 10f)
+        c.wallBox(-8.2f, 0f, 12.6f, -7.7f, 4.6f, 30f)
+        c.doors.add(InteractiveDoor(-7.95f, 0f, 11.3f, 0.14f, 2.45f, 1.28f, 0f, 2.3f))
+        c.doors.add(InteractiveDoor(-7.95f, 0f, -12.7f, 0.14f, 2.45f, 1.28f, 0f, -2.3f))
+
+        // Overhead pipes & metro rails
+        c.metal.addCylinder(-6.2f, 3.8f, -30f, -6.2f, 3.8f, 30f, 0.11f, 0.11f, 10)
+        c.metal.addCylinder(7.6f, 3.8f, -30f, 7.6f, 3.8f, 30f, 0.11f, 0.11f, 10)
+        c.metal.addCylinder(7.2f, 0.05f, -30f, 7.2f, 0.05f, 30f, 0.045f, 0.045f, 6)
+        c.metal.addCylinder(9.2f, 0.05f, -30f, 9.2f, 0.05f, 30f, 0.045f, 0.045f, 6)
+
+        for (zc in listOf(-21f, -12f, -3f, 6f, 15f, 22f)) {
+            c.wallBox(-3.2f, 0f, zc - 0.45f, -2.3f, 4.6f, zc + 0.45f)
+            c.wallBox(3.0f, 0f, zc - 0.45f, 3.9f, 4.6f, zc + 0.45f)
+        }
+
+        // Two stalled metro cars
+        c.metalBox(6.0f, 0.25f, -21f, 10.6f, 3.1f, -6f)
+        c.metalBox(6.0f, 0.25f, 4f, 10.6f, 3.1f, 15f)
+        c.barrier(0f, 16f, 4.2f, true); c.barrier(0f, -2f, 4.0f, true); c.barrier(-5f, -16f, 3.6f, true)
+        c.metalBox(-1.8f, 0f, -22f, 1.8f, 1.55f, -20.2f)
+        c.breakables.add(BreakableProp(AABB(-1.75f, 1.55f, -21.18f, 1.75f, 2.55f, -21.02f)))
+
+        c.ammoCrate(0f, 0f, 24f); c.ammoCrate(-10.5f, 0f, 0f); c.ammoCrate(0f, 0f, -24f)
+
+        val lPos = floatArrayOf(0f, 4.2f, 22f, 0f, 4.2f, 8f, 0f, 4.2f, -6f, -10.5f, 3.8f, 0f, 0f, 4.2f, -20f, 6f, 4.0f, -1f)
+        val lCol = floatArrayOf(2.5f, 3.5f, 3.2f, 3.9f, 1.7f, 0.7f, 2.4f, 3.4f, 3.1f, 3.5f, 1.3f, 0.6f, 2.5f, 3.2f, 3.0f, 2.6f, 3.3f, 3.0f)
+        c.addCeilingLamps(lPos, 6)
+
+        val sectors = listOf(
+            listOf(-10f to 16f, 4f to 17f, -1f to 11f, -5f to 8f, 5f to 2f, -10f to 4f),
+            listOf(-10f to -4f, -1f to -5f, 4f to -8f, -5f to -11f, 1f to -14f, -10f to -14f),
+            listOf(-5f to -20f, 2f to -22f, -10f to -23f, 6f to -24f, 0f to -27f, -4f to -26f)
+        )
+
+        return c.finish(
+            MapId.METRO, FloorStyle.WET_CONCRETE, WallStyle.SUBWAY_TILE, SurfaceType.CONCRETE,
+            lPos, lCol, 6, 3,
+            floatArrayOf(0.06f, 0.10f, 0.10f), floatArrayOf(0.03f, 0.04f, 0.04f), floatArrayOf(0.024f, 0.036f, 0.038f),
+            0.044f, false, 0f, 26.5f, sectors
+        )
+    }
+
+    // --------------------------------------------------------------------------
+    // BONUS MAP 9: CARGO FREIGHTER DECK (Containers, Bridge Catwalk, Night Rain)
+    // --------------------------------------------------------------------------
+    private fun buildCargoFreighter(): LevelGeometry {
+        val c = BuilderCtx(16f, 30f, 0f, indoor = false)
+
+        // Shipping container maze creating tight maritime CQB alleys!
+        c.metalBox(-13f, 0f, 12f, -9.5f, 2.7f, 21f)
+        c.metalBox(9.5f, 0f, 10f, 13f, 2.7f, 19f)
+        c.metalBox(-4f, 0f, 6f, -0.5f, 2.7f, 15f)
+        c.metalBox(2f, 0f, -4f, 5.5f, 2.7f, 5f)
+        c.metalBox(-12f, 0f, -8f, -8.5f, 2.7f, 2f)
+        c.metalBox(9f, 0f, -16f, 12.5f, 2.7f, -7f)
+        c.metalBox(-6f, 0f, -18f, -2.5f, 2.7f, -9f)
+
+        // Elevated Ship Bridge Catwalk at North bow (Y = 2.4m)
+        c.addStairsZ(-14f, -11.2f, -17f, -22.5f, 2.4f, SurfaceType.METAL)
+        c.metalBox(-14f, 2.2f, -29.2f, 14f, 2.4f, -22.5f, col = false)
+        c.zones.add(FloorZone(-14f, 14f, -29.2f, -22.5f, 2.4f, 2.4f, 0, SurfaceType.METAL))
+
+        c.drum(-6f, 17f); c.drum(-6.7f, 17.4f); c.drum(6f, 8f); c.drum(6.7f, 8.4f)
+        c.barrier(0f, 2f, 4.4f, true); c.barrier(-1f, -12f, 4.4f, true)
+        c.ammoCrate(0f, 0f, 23f); c.ammoCrate(-14f, 0f, 0f); c.ammoCrate(8f, 2.4f, -25f)
+
+        c.streetLamp(-14f, 18f, 1.5f); c.streetLamp(14f, 14f, -1.5f)
+        c.streetLamp(-14f, -4f, 1.5f); c.streetLamp(14f, -8f, -1.5f)
+        c.streetLamp(0f, -24f, 0.2f)
+
+        val lPos = floatArrayOf(-12.5f, 5.75f, 18f, 12.5f, 5.75f, 14f, -12.5f, 5.75f, -4f, 12.5f, 5.75f, -8f, 0f, 5.75f, -24f, 0f, 0f, 0f)
+        val lCol = floatArrayOf(4.6f, 4.8f, 5.2f, 5.0f, 3.0f, 1.2f, 4.6f, 4.8f, 5.2f, 5.0f, 3.0f, 1.2f, 4.8f, 2.2f, 1.4f, 0f, 0f, 0f)
+
+        val sectors = listOf(
+            listOf(-7f to 14f, 6f to 14f, 1f to 10f, -10f to 6f, 9f to 5f, -6f to 3f),
+            listOf(-6f to -3f, 8f to -2f, 0f to -6f, -11f to -11f, 6f to -11f, -1f to -14f),
+            listOf(-10f to -19f, 5f to -19f, -4f to -24f, 6f to -25f, 11f to -24f, 0f to -26f)
+        )
+
+        return c.finish(
+            MapId.FREIGHTER, FloorStyle.WET_ASPHALT, WallStyle.CONCRETE, SurfaceType.METAL,
+            lPos, lCol, 5, 1,
+            floatArrayOf(0.06f, 0.09f, 0.15f), floatArrayOf(0.03f, 0.035f, 0.042f), floatArrayOf(0.024f, 0.034f, 0.052f),
+            0.032f, true, 0f, 26.5f, sectors
+        )
+    }
+
+    // --------------------------------------------------------------------------
+    // BONUS MAP 10: DEEP SUBTERRANEAN BUNKER (Blast Doors, Reactor Hall, Red Alert)
+    // --------------------------------------------------------------------------
+    private fun buildDeepBunker(): LevelGeometry {
+        val c = BuilderCtx(22f, 26f, 4.2f, indoor = true)
+
+        // Heavy reinforced blast bulkheads with sliding blast doors
+        c.wallBox(-22f, 0f, 10f, -3f, 4.2f, 10.8f)
+        c.wallBox(3f, 0f, 10f, 22f, 4.2f, 10.8f)
+        c.doors.add(InteractiveDoor(0f, 0f, 10.4f, 2.95f, 2.6f, 0.22f, 5.2f, 0f))
+
+        c.wallBox(-22f, 0f, -8f, -10f, 4.2f, -7.2f)
+        c.wallBox(-6f, 0f, -8f, 6f, 4.2f, -7.2f)
+        c.wallBox(10f, 0f, -8f, 22f, 4.2f, -7.2f)
+        c.doors.add(InteractiveDoor(-8f, 0f, -7.6f, 1.95f, 2.6f, 0.22f, -3.5f, 0f))
+        c.doors.add(InteractiveDoor(8f, 0f, -7.6f, 1.95f, 2.6f, 0.22f, 3.5f, 0f))
+
+        // Central cylindrical reactor turbine cores + pipes
+        for (rz in listOf(-2f, 4f)) {
+            c.metal.addCylinder(-9f, 0f, rz, -9f, 4.2f, rz, 1.4f, 1.4f, 14)
+            c.colliders.add(AABB(-10.5f, 0f, rz - 1.5f, -7.5f, 4.2f, rz + 1.5f))
+            c.metal.addCylinder(9f, 0f, rz, 9f, 4.2f, rz, 1.4f, 1.4f, 14)
+            c.colliders.add(AABB(7.5f, 0f, rz - 1.5f, 10.5f, 4.2f, rz + 1.5f))
+        }
+
+        // Command room glass & tactical consoles in North chamber
+        c.wallBox(-4f, 0f, -18f, 4f, 1.1f, -17.4f)
+        c.breakables.add(BreakableProp(AABB(-3.95f, 1.1f, -17.78f, 3.95f, 2.5f, -17.62f)))
+        c.shelf(-16f, -15f, false); c.shelf(16f, -15f, false)
+        c.barrier(0f, 1f, 5.2f, true)
+
+        c.ammoCrate(-5f, 0f, 17f); c.ammoCrate(0f, 0f, -4f); c.ammoCrate(0f, 0f, -22f)
+
+        val lPos = floatArrayOf(0f, 3.9f, 18f, -12f, 3.9f, 2f, 12f, 3.9f, 2f, 0f, 3.9f, 0f, -10f, 3.9f, -16f, 10f, 3.9f, -16f)
+        val lCol = floatArrayOf(3.8f, 1.4f, 1.0f, 3.6f, 2.2f, 1.0f, 3.6f, 2.2f, 1.0f, 3.0f, 3.4f, 3.6f, 4.0f, 1.2f, 0.9f, 3.2f, 3.4f, 3.6f)
+        c.addCeilingLamps(lPos, 6)
+
+        val sectors = listOf(
+            listOf(-10f to 15f, 10f to 15f, -4f to 13f, 4f to 13f, -15f to 17f, 15f to 17f),
+            listOf(-15f to 3f, 15f to 3f, 0f to 4f, -4f to -3f, 4f to -3f, -15f to -4f),
+            listOf(-14f to -13f, 14f to -13f, 0f to -14f, -8f to -21f, 8f to -21f, 0f to -22f)
+        )
+
+        return c.finish(
+            MapId.BUNKER, FloorStyle.WET_CONCRETE, WallStyle.CONCRETE, SurfaceType.METAL,
+            lPos, lCol, 6, 4,
+            floatArrayOf(0.10f, 0.06f, 0.06f), floatArrayOf(0.04f, 0.03f, 0.03f), floatArrayOf(0.042f, 0.028f, 0.028f),
+            0.042f, false, 0f, 22.5f, sectors
+        )
+    }
+
+    // --------------------------------------------------------------------------
+    // BONUS MAP 11: HIGH-RISE CONSTRUCTION SITE (Exposed Concrete + Scaffolding)
+    // --------------------------------------------------------------------------
+    private fun buildHighRiseConstruction(): LevelGeometry {
+        val c = BuilderCtx(24f, 26f, 0f, indoor = false)
+
+        // Exposed structural concrete column grid & elevator core
+        for (px in listOf(-14f, -4f, 6f, 16f)) {
+            for (pz in listOf(-16f, -4f, 8f, 18f)) {
+                c.wallBox(px - 0.55f, 0f, pz - 0.55f, px + 0.55f, 6.2f, pz + 0.55f)
+            }
+        }
+        c.wallBox(-3f, 0f, -2f, 4f, 6.2f, 4f) // Central unfinished elevator shaft
+
+        // Multi-level Scaffolding & Concrete Upper Floor Deck (Y = 2.6m)
+        c.addStairsZ(-20f, -16.5f, 2f, -4.5f, 2.6f, SurfaceType.METAL)
+        c.wallBox(-20f, 2.4f, -22f, 18f, 2.6f, -4.5f, col = false)
+        c.zones.add(FloorZone(-20f, 18f, -22f, -4.5f, 2.6f, 2.6f, 0, SurfaceType.CONCRETE))
+
+        // Construction materials: rebar pallets, barriers, drums, debris
+        c.barrier(-8f, 12f, 4.6f, true); c.barrier(10f, 10f, 4.6f, true); c.barrier(0f, -12f, 5.2f, true)
+        c.shelf(-15f, 13f, false); c.shelf(14f, -14f, true)
+        c.drum(-9f, 4f); c.drum(-9.7f, 4.4f); c.drum(10f, 2f); c.debris(2f, 14f); c.debris(-6f, -10f)
+
+        c.ammoCrate(-10f, 0f, 19f); c.ammoCrate(14f, 0f, 4f); c.ammoCrate(0f, 2.6f, -18f)
+
+        // Worksite floodlight towers
+        c.streetLamp(-16f, 16f, 1.5f); c.streetLamp(16f, 14f, -1.5f)
+        c.streetLamp(-16f, -10f, 1.5f); c.streetLamp(16f, -12f, -1.5f)
+
+        val lPos = floatArrayOf(-14.5f, 5.75f, 16f, 14.5f, 5.75f, 14f, -14.5f, 5.75f, -10f, 14.5f, 5.75f, -12f, 0f, 0f, 0f, 0f, 0f, 0f)
+        val lCol = floatArrayOf(5.4f, 5.2f, 4.8f, 5.2f, 5.0f, 4.6f, 5.4f, 4.6f, 3.8f, 5.0f, 4.8f, 4.4f, 0f, 0f, 0f, 0f, 0f, 0f)
+
+        val sectors = listOf(
+            listOf(-12f to 12f, 10f to 12f, -8f to 5f, 11f to 4f, -16f to 6f, 4f to 9f),
+            listOf(-14f to -6f, -3f to -9f, 9f to -8f, 16f to -7f, -10f to -14f, 4f to -14f),
+            listOf(-14f to -18f, 0f to -19f, 14f to -18f, -6f to -23f, 8f to -23f, 0f to -15f)
+        )
+
+        return c.finish(
+            MapId.CONSTRUCTION, FloorStyle.WET_CONCRETE, WallStyle.CONCRETE, SurfaceType.CONCRETE,
+            lPos, lCol, 4, 2,
+            floatArrayOf(0.14f, 0.15f, 0.18f), floatArrayOf(0.05f, 0.052f, 0.055f), floatArrayOf(0.065f, 0.070f, 0.080f),
+            0.028f, false, 0f, 22.5f, sectors
         )
     }
 }

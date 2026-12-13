@@ -12,10 +12,10 @@ enum class GraphicsPreset(
     val lodDistance: Float,
     val maxParticles: Int
 ) {
-    LOW("LOW", 0.58f, 0, 0, false, 14f, 140),
-    MEDIUM("MEDIUM", 0.74f, 1, 1, true, 20f, 260),
-    HIGH("HIGH", 0.88f, 1, 2, true, 30f, 380),
-    ULTRA("ULTRA", 1.00f, 2, 2, true, 48f, 480)
+    LOW("LOW", 0.58f, 0, 0, false, 16f, 150),
+    MEDIUM("MEDIUM", 0.75f, 1, 1, true, 24f, 280),
+    HIGH("HIGH", 0.88f, 1, 2, true, 34f, 400),
+    ULTRA("ULTRA", 1.00f, 2, 2, true, 52f, 520)
 }
 
 enum class HudButtonId(val label: String, val defaultNx: Float, val defaultNy: Float, val isLarge: Boolean = false) {
@@ -24,48 +24,42 @@ enum class HudButtonId(val label: String, val defaultNx: Float, val defaultNy: F
     RLD("RLD", 0.77f, 0.78f),
     CHK("MAG", 0.89f, 0.44f),
     CRCH("CRCH", 0.67f, 0.80f),
-    LITE("LITE", 0.79f, 0.36f),
-    USE("USE", 0.67f, 0.60f)
+    LITE("LITE", 0.79f, 0.34f),
+    WPN("WPN", 0.67f, 0.34f),
+    USE("USE", 0.67f, 0.58f)
 }
 
 class GameSettings(context: Context) {
 
     private val prefs: SharedPreferences =
-        context.getSharedPreferences("bodycam_v3_prefs", Context.MODE_PRIVATE)
+        context.getSharedPreferences("bodycam_v4_prefs", Context.MODE_PRIVATE)
 
-    // Graphics & Performance
     @Volatile var graphicsPreset: GraphicsPreset = GraphicsPreset.HIGH
-    @Volatile var textureQuality: Int = 1        // 0=128, 1=256, 2=512
-    @Volatile var shadowQuality: Int = 2         // 0=Off, 1=Simple, 2=Full
+    @Volatile var textureQuality: Int = 1
+    @Volatile var shadowQuality: Int = 2
     @Volatile var postProcessEnabled: Boolean = true
-    @Volatile var fpsLimit: Int = 60             // 30, 60, 90, 120
+    @Volatile var fpsLimit: Int = 60
 
-    // Controls
     @Volatile var touchSensitivity: Float = 1.0f
     @Volatile var gyroEnabled: Boolean = false
     @Volatile var gyroSensitivity: Float = 1.0f
     @Volatile var buttonScale: Float = 1.0f
     @Volatile var buttonOpacity: Float = 0.72f
 
-    // Camera & Effects
     @Volatile var cameraShakeIntensity: Float = 1.0f
     @Volatile var damageFxIntensity: Float = 1.0f
 
-    // Audio
     @Volatile var masterVolume: Float = 0.85f
     @Volatile var sfxVolume: Float = 0.90f
     @Volatile var ambienceVolume: Float = 0.65f
 
-    // Map Progression
     @Volatile var unlockedMapIndex: Int = 0
     @Volatile var completedMapsMask: Int = 0
     @Volatile var totalKills: Int = 0
 
-    // Normalized button positions (0..1)
     private val btnNx = FloatArray(HudButtonId.values().size)
     private val btnNy = FloatArray(HudButtonId.values().size)
 
-    // Signals renderer to rebuild textures/FBO when graphics change
     @Volatile var graphicsDirty: Boolean = false
     @Volatile var texturesDirty: Boolean = false
 

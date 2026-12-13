@@ -21,6 +21,26 @@ object GunSynth {
     val RIFLE_556 = Profile(148f, 16f, 22f, 36f, 1.25f, 0.42f, 0.65f)
     val RIFLE_762 = Profile(112f, 13f, 16f, 28f, 1.05f, 0.35f, 0.85f)
 
+    val SHOTGUN_12G = Profile(78f, 10f, 11f, 20f, 1.55f, 0.55f, 1.15f)
+
+    fun shotgunPump(): FloatArray {
+        val rnd = Random(2411)
+        val len = (SR * 0.28f).toInt()
+        val out = FloatArray(len)
+        for (i in 0 until len) {
+            val t = i / SR.toFloat()
+            val n = rnd.nextFloat() * 2f - 1f
+            val back = if (t < 0.09f) (n * 0.6f + sin(2.0 * Math.PI * 1150.0 * t).toFloat() * 0.35f) * exp(-t * 36f) * 0.72f else 0f
+            val fwd = if (t in 0.14f..0.24f) {
+                val dt = t - 0.14f
+                (n * 0.55f + sin(2.0 * Math.PI * 1650.0 * dt).toFloat() * 0.4f) * exp(-dt * 42f) * 0.78f
+            } else 0f
+            out[i] = back + fwd
+        }
+        return fadeTail(out)
+    }
+
+
     fun playerShot(profile: Profile, outdoor: Boolean, seedOffset: Int): FloatArray {
         val rnd = Random(101 + seedOffset * 37 + if (outdoor) 500 else 0)
         val dur = if (outdoor) 0.44f else 0.62f

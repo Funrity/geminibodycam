@@ -38,6 +38,11 @@ class SoundEngine(
     private class Bank(
         val playerIndoorShots: Array<FloatArray>,
         val playerOutdoorShots: Array<FloatArray>,
+        val akIndoorShots: Array<FloatArray>,
+        val akOutdoorShots: Array<FloatArray>,
+        val shotgunIndoor: FloatArray,
+        val shotgunOutdoor: FloatArray,
+        val shotgunPump: FloatArray,
         val enemyCloseShots: Array<FloatArray>,
         val enemyFarShots: Array<FloatArray>,
         val casings: Array<FloatArray>,
@@ -73,6 +78,11 @@ class SoundEngine(
             bank = Bank(
                 playerIndoorShots = Array(3) { GunSynth.playerShot(GunSynth.RIFLE_556, false, it) },
                 playerOutdoorShots = Array(3) { GunSynth.playerShot(GunSynth.RIFLE_556, true, it) },
+                akIndoorShots = Array(2) { GunSynth.playerShot(GunSynth.RIFLE_762, false, it + 10) },
+                akOutdoorShots = Array(2) { GunSynth.playerShot(GunSynth.RIFLE_762, true, it + 10) },
+                shotgunIndoor = GunSynth.playerShot(GunSynth.SHOTGUN_12G, false, 20),
+                shotgunOutdoor = GunSynth.playerShot(GunSynth.SHOTGUN_12G, true, 20),
+                shotgunPump = GunSynth.shotgunPump(),
                 enemyCloseShots = Array(3) { GunSynth.enemyShot(GunSynth.RIFLE_762, false, it) },
                 enemyFarShots = Array(3) { GunSynth.enemyShot(GunSynth.RIFLE_762, true, it) },
                 casings = Array(3) { GunSynth.casing(it) },
@@ -283,10 +293,26 @@ class SoundEngine(
         }
     }
 
-    fun playRifleShot() {
+    fun playWeaponShot(type: WeaponType) {
         val b = bank ?: return
-        val arr = if (isOutdoor) b.playerOutdoorShots else b.playerIndoorShots
-        playClip(arr[rnd.nextInt(arr.size)], 1.0f, 0.05f)
+        when (type) {
+            WeaponType.MK18 -> {
+                val arr = if (isOutdoor) b.playerOutdoorShots else b.playerIndoorShots
+                playClip(arr[rnd.nextInt(arr.size)], 1.0f, 0.05f)
+            }
+            WeaponType.AK105 -> {
+                val arr = if (isOutdoor) b.akOutdoorShots else b.akIndoorShots
+                playClip(arr[rnd.nextInt(arr.size)], 1.05f, 0.05f)
+            }
+            WeaponType.M870 -> {
+                playClip(if (isOutdoor) b.shotgunOutdoor else b.shotgunIndoor, 1.15f, 0.05f)
+            }
+        }
+    }
+
+    fun playShotgunPump() {
+        val b = bank ?: return
+        playClip(b.shotgunPump, 0.65f, 0.1f)
     }
 
     fun playEnemyShot(distance: Float, pan: Float = 0f) {

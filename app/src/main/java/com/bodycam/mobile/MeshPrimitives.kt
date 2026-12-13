@@ -477,5 +477,75 @@ class MeshAccumulator {
         addCylinder(cx, baseY + height - 0.05f, cz, cx, baseY + height - 0.01f, cz, radius + 0.018f, radius + 0.018f, segments = 14, uvScale = 1.6f)
     }
 
+
+    fun addSedanCar(cx: Float, baseY: Float, cz: Float, alongZ: Boolean) {
+        if (alongZ) {
+            // Lower body
+            addBox(cx - 0.92f, baseY + 0.30f, cz - 2.15f, cx + 0.92f, baseY + 0.92f, cz + 2.15f, 0.55f)
+            // Cabin roof & pillars
+            addBox(cx - 0.82f, baseY + 0.92f, cz - 1.05f, cx + 0.82f, baseY + 1.46f, cz + 0.88f, 0.55f)
+            // Bumpers
+            addBox(cx - 0.95f, baseY + 0.28f, cz - 2.24f, cx + 0.95f, baseY + 0.52f, cz - 2.12f, 0.6f)
+            addBox(cx - 0.95f, baseY + 0.28f, cz + 2.12f, cx + 0.95f, baseY + 0.52f, cz + 2.24f, 0.6f)
+            for (wz in listOf(cz - 1.35f, cz + 1.35f)) {
+                addCylinder(cx - 0.96f, baseY + 0.32f, wz, cx - 0.76f, baseY + 0.32f, wz, 0.32f, 0.32f, 10)
+                addCylinder(cx + 0.76f, baseY + 0.32f, wz, cx + 0.96f, baseY + 0.32f, wz, 0.32f, 0.32f, 10)
+            }
+        } else {
+            addBox(cx - 2.15f, baseY + 0.30f, cz - 0.92f, cx + 2.15f, baseY + 0.92f, cz + 0.92f, 0.55f)
+            addBox(cx - 1.05f, baseY + 0.92f, cz - 0.82f, cx + 0.88f, baseY + 1.46f, cz + 0.82f, 0.55f)
+            addBox(cx - 2.24f, baseY + 0.28f, cz - 0.95f, cx - 2.12f, baseY + 0.52f, cz + 0.95f, 0.6f)
+            addBox(cx + 2.12f, baseY + 0.28f, cz - 0.95f, cx + 2.24f, baseY + 0.52f, cz + 0.95f, 0.6f)
+            for (wx in listOf(cx - 1.35f, cx + 1.35f)) {
+                addCylinder(wx, baseY + 0.32f, cz - 0.96f, wx, baseY + 0.32f, cz - 0.76f, 0.32f, 0.32f, 10)
+                addCylinder(wx, baseY + 0.32f, cz + 0.76f, wx, baseY + 0.32f, cz + 0.96f, 0.32f, 0.32f, 10)
+            }
+        }
+    }
+
+    fun addBedOrStretcher(cx: Float, baseY: Float, cz: Float, alongZ: Boolean) {
+        val hx = if (alongZ) 0.52f else 1.05f
+        val hz = if (alongZ) 1.05f else 0.52f
+        // Mattress
+        addBox(cx - hx, baseY + 0.48f, cz - hz, cx + hx, baseY + 0.72f, cz + hz, 0.8f)
+        // Frame legs
+        for (lx in listOf(cx - hx + 0.06f, cx + hx - 0.06f)) {
+            for (lz in listOf(cz - hz + 0.06f, cz + hz - 0.06f)) {
+                addCylinder(lx, baseY, lz, lx, baseY + 0.48f, lz, 0.032f, 0.032f, 6)
+            }
+        }
+        // Headboard
+        if (alongZ) addBox(cx - hx, baseY + 0.48f, cz - hz, cx + hx, baseY + 1.05f, cz - hz + 0.08f, 0.8f)
+        else addBox(cx - hx, baseY + 0.48f, cz - hz, cx - hx + 0.08f, baseY + 1.05f, cz + hz, 0.8f)
+    }
+
+    fun addIndustrialShelf(cx: Float, baseY: Float, cz: Float, alongX: Boolean) {
+        val hx = if (alongX) 1.35f else 0.42f
+        val hz = if (alongX) 0.42f else 1.35f
+        // 4 upright steel posts
+        for (px in listOf(cx - hx + 0.04f, cx + hx - 0.04f)) {
+            for (pz in listOf(cz - hz + 0.04f, cz + hz - 0.04f)) {
+                addBox(px - 0.04f, baseY, pz - 0.04f, px + 0.04f, baseY + 2.25f, pz + 0.04f, 1.0f)
+            }
+        }
+        // 3 horizontal shelf decks + boxes on shelves
+        for (sy in listOf(0.55f, 1.25f, 1.95f)) {
+            addBox(cx - hx, baseY + sy, cz - hz, cx + hx, baseY + sy + 0.06f, cz + hz, 0.8f)
+        }
+        addBox(cx - hx * 0.6f, baseY + 0.61f, cz - hz * 0.65f, cx + hx * 0.2f, baseY + 1.12f, cz + hz * 0.65f, 0.8f)
+        addBox(cx - hx * 0.1f, baseY + 1.31f, cz - hz * 0.60f, cx + hx * 0.7f, baseY + 1.82f, cz + hz * 0.60f, 0.8f)
+    }
+
+    fun addDebrisCluster(cx: Float, baseY: Float, cz: Float) {
+        addBox(cx - 0.45f, baseY, cz - 0.35f, cx + 0.25f, baseY + 0.22f, cz + 0.30f, 0.8f)
+        addBox(cx - 0.10f, baseY + 0.18f, cz - 0.15f, cx + 0.48f, baseY + 0.44f, cz + 0.38f, 0.8f)
+        addCylinder(cx - 0.55f, baseY + 0.06f, cz + 0.25f, cx + 0.60f, baseY + 0.06f, cz - 0.20f, 0.045f, 0.045f, 6)
+    }
+
+    fun addAmmoCrate(cx: Float, baseY: Float, cz: Float) {
+        addBox(cx - 0.48f, baseY, cz - 0.32f, cx + 0.48f, baseY + 0.46f, cz + 0.32f, 1.2f)
+        addBox(cx - 0.51f, baseY + 0.42f, cz - 0.35f, cx + 0.51f, baseY + 0.52f, cz + 0.35f, 1.2f)
+    }
+
     fun build(): MeshBuffer = MeshBuffer.upload(arr.copyOf(size))
 }

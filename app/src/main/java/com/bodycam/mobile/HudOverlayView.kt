@@ -44,6 +44,7 @@ class HudOverlayView(
 
     private var activeScreen: UiOverlayScreen = UiOverlayScreen.NONE
     private var settingsTab: SettingsTab = SettingsTab.GRAPHICS
+    private var mapPage: Int = 0
     private var draggingButton: HudButtonId? = null
 
     private val clickRegions = ArrayList<ClickRegion>(32)
@@ -257,7 +258,7 @@ class HudOverlayView(
         val recTag = if (degraded) "SIG LOSS" else "REC"
         canvas.drawText("$recTag  $ts", scratchRect.left + 25f * density, scratchRect.top + 19f * density, textPaint)
         canvas.drawText("AXON BODY 4 // X6039B41C", scratchRect.left + 10f * density, scratchRect.top + 34f * density, subTextPaint)
-        canvas.drawText("${st.mapId.shortName}   ${st.fps} FPS", scratchRect.left + 10f * density, scratchRect.top + 47f * density, subTextPaint)
+        canvas.drawText("${st.mapId.shortName} S${st.currentSector}/${st.totalSectors}  ${st.fps} FPS", scratchRect.left + 10f * density, scratchRect.top + 47f * density, subTextPaint)
     }
 
     private fun drawBodycamPlayingHud(canvas: Canvas, w: Float, h: Float, st: HudState) {
@@ -274,7 +275,15 @@ class HudOverlayView(
         canvas.drawRoundRect(pauseBtnRect, 5f * density, 5f * density, btnStrokePaint)
         canvas.drawText("||", pauseBtnRect.centerX(), pauseBtnRect.centerY() + 4f * density, centerLabelPaint)
 
-        // Contextual door interaction prompt
+        // Brief tactical radio banner (sector cleared / weapon selected / resupply)
+        if (st.radioBannerAlpha > 0.02f && st.radioBannerText.isNotEmpty()) {
+            val ba = (st.radioBannerAlpha * 215f).toInt().coerceIn(0, 225)
+            centerLabelPaint.alpha = ba
+            canvas.drawText(st.radioBannerText, w * 0.5f, 34f * density, centerLabelPaint)
+            centerLabelPaint.alpha = alphaInt
+        }
+
+        // Contextual door / ammo crate interaction prompt
         st.interactPrompt?.let { prompt ->
             val pw = 165f * density
             scratchRect.set(w * 0.5f - pw * 0.5f, h * 0.64f, w * 0.5f + pw * 0.5f, h * 0.64f + 28f * density)
@@ -324,6 +333,7 @@ class HudOverlayView(
                 HudButtonId.CHK -> st.magCheckAlpha > 0.05f
                 HudButtonId.CRCH -> st.crouching
                 HudButtonId.LITE -> st.flashlightOn
+                HudButtonId.WPN -> false
                 HudButtonId.USE -> false
             }
             drawHudCircleButton(canvas, btn, active, alphaInt)
@@ -355,7 +365,7 @@ class HudOverlayView(
 
         val leftX = 34f * density
         canvas.drawText("BODYCAM", leftX, 58f * density, titlePaint)
-        canvas.drawText("TACTICAL UNIT 14 // BUILD 3.0", leftX, 76f * density, subTextPaint)
+        canvas.drawText("TACTICAL UNIT 14 // BUILD 4.0 // 11 SECTORS", leftX, 76f * density, subTextPaint)
         canvas.drawText(
             "SECTORS CLEARED: ${settings.completedCount()} / ${MapId.values().size}   KIA: ${settings.totalKills}",
             leftX, 94f * density, subTextPaint
@@ -399,34 +409,44 @@ class HudOverlayView(
         resetPaintAlphas()
         canvas.drawRect(0f, 0f, w, h, darkScrimPaint)
 
-        val pw = minOf(w - 40f * density, 540f * density)
-        val ph = minOf(h - 32f * density, 310f * density)
+        val allMaps = MapId.values()
+        val perPage = 4
+        val totalPages = (allMaps.size + perPage - 1) / perPage
+        mapPage = mapPage.coerceIn(0, totalPages - 1)
+
+        val pw = minOf(w - 36f * density, 560f * density)
+        val ph = minOf(h - 26f * density, 326f * density)
         val px = (w - pw) * 0.5f
         val py = (h - ph) * 0.5f
         scratchRect.set(px, py, px + pw, py + ph)
         canvas.drawRoundRect(scratchRect, 8f * density, 8f * density, panelPaint)
         canvas.drawRoundRect(scratchRect, 8f * density, 8f * density, btnStrokePaint)
 
-        canvas.drawText("SECTOR DEPLOYMENT", px + 18f * density, py + 28f * density, textPaint)
+        canvas.drawText("SECTOR DEPLOYMENT (${mapPage + 1}/$totalPages)", px + 18f * density, py + 26f * density, textPaint)
         canvas.drawText(
-            "PROGRESS: ${settings.completedCount()} / ${MapId.values().size} CLEARED",
-            px + 18f * density, py + 44f * density, subTextPaint
+            "PROGRESS: ${settings.completedCount()} / ${allMaps.size} CLEARED",
+            px + 18f * density, py + 42f * density, subTextPaint
         )
 
-        addMenuButton(canvas, px + pw - 96f * density, py + 12f * density, 82f * density, 30f * density, "BACK") {
+        addMenuButton(canvas, px + pw - 92f * density, py + 10f * density, 78f * density, 28f * density, "BACK") {
             activeScreen = UiOverlayScreen.NONE
         }
 
         val cardW = (pw - 44f * density) * 0.5f
         val cardH = 92f * density
         val startX = px + 16f * density
-        val startY = py + 58f * density
+        val startY = py + 54f * density
 
-        for (m in MapId.values()) {
-            val col = m.ordinal % 2
-            val row = m.ordinal / 2
+        val startIdx = mapPage * perPage
+        val endIdx = minOf(allMaps.size, startIdx + perPage)
+
+        for (idx in startIdx until endIdx) {
+            val m = allMaps[idx]
+            val local = idx - startIdx
+            val col = local % 2
+            val row = local / 2
             val cx = startX + col * (cardW + 12f * density)
-            val cy = startY + row * (cardH + 12f * density)
+            val cy = startY + row * (cardH + 10f * density)
             val unlocked = settings.isMapUnlocked(m)
             val cleared = settings.isMapCompleted(m)
 
@@ -439,20 +459,30 @@ class HudOverlayView(
                 unlocked -> "[READY]"
                 else -> "[LOCKED]"
             }
-            val pTitle = if (unlocked) textPaint else dimLabelPaint
             if (unlocked) {
-                canvas.drawText(m.displayName, cx + 12f * density, cy + 26f * density, pTitle)
-                canvas.drawText(m.subtitle, cx + 12f * density, cy + 46f * density, subTextPaint)
-                canvas.drawText(status, cx + 12f * density, cy + 72f * density, textPaint)
+                canvas.drawText(m.displayName, cx + 10f * density, cy + 24f * density, textPaint)
+                canvas.drawText(m.subtitle, cx + 10f * density, cy + 42f * density, subTextPaint)
+                canvas.drawText("HOSTILES: ${m.primaryFaction.name}", cx + 10f * density, cy + 58f * density, subTextPaint)
+                canvas.drawText(status, cx + 10f * density, cy + 78f * density, textPaint)
                 clickRegions.add(ClickRegion(r) {
                     activeScreen = UiOverlayScreen.NONE
                     renderer.requestStartMap(m)
                 })
             } else {
-                canvas.drawText(m.displayName, r.centerX(), cy + 32f * density, dimLabelPaint)
-                canvas.drawText("CLEAR PREVIOUS SECTOR", r.centerX(), cy + 54f * density, dimLabelPaint)
-                canvas.drawText(status, r.centerX(), cy + 76f * density, dimLabelPaint)
+                canvas.drawText(m.displayName, r.centerX(), cy + 30f * density, dimLabelPaint)
+                canvas.drawText("CLEAR PREVIOUS SECTOR", r.centerX(), cy + 52f * density, dimLabelPaint)
+                canvas.drawText(status, r.centerX(), cy + 74f * density, dimLabelPaint)
             }
+        }
+
+        // Bottom page navigation
+        val navY = py + ph - 40f * density
+        addMenuButton(canvas, px + 16f * density, navY, 108f * density, 30f * density, "< PREV") {
+            mapPage = (mapPage - 1 + totalPages) % totalPages
+        }
+        canvas.drawText("PAGE ${mapPage + 1} / $totalPages", w * 0.5f, navY + 19f * density, centerLabelPaint)
+        addMenuButton(canvas, px + pw - 124f * density, navY, 108f * density, 30f * density, "NEXT >") {
+            mapPage = (mapPage + 1) % totalPages
         }
     }
 
@@ -683,7 +713,8 @@ class HudOverlayView(
             "- HEALTH & STRESS: No HUD bars — listen to breathing & heartbeat.",
             "- HIGH STRESS slows reload speed & adds weapon hand tremor.",
             "- INTERACT [USE]: Open/close steel doors; shoot glass windows.",
-            "- PROGRESSION: Clear each sector to unlock the next map.",
+            "- WEAPONS [WPN]: Switch MK18 5.56, AK-105 7.62 & M870 12G Shotgun.",
+            "- PROGRESSION: Clear all sectors on a map (10-15 min) to unlock next.",
             "- GYRO & GRAPHICS: Configure in Settings (30-120 FPS, Low-Ultra)."
         )
         var y = py + 64f * density
@@ -927,6 +958,10 @@ class HudOverlayView(
                 }
                 if (hitBtn(x, y, HudButtonId.LITE)) {
                     renderer.requestToggleFlashlight()
+                    return true
+                }
+                if (hitBtn(x, y, HudButtonId.WPN)) {
+                    renderer.requestSwitchWeapon()
                     return true
                 }
                 if (st.interactPrompt != null && hitBtn(x, y, HudButtonId.USE)) {

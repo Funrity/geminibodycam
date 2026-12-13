@@ -1,4 +1,4 @@
-name: Build BodycamMobile v3.0 APK
+name: Build BodycamMobile v4.0 APK
 
 on:
   push:
@@ -36,12 +36,12 @@ jobs:
       - name: Prepare APK artifact
         run: |
           mkdir -p release_out
-          cp app/build/outputs/apk/debug/app-debug.apk release_out/BodycamMobile-v3.0.apk
-          ls -lh release_out/BodycamMobile-v3.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk release_out/BodycamMobile-v4.0.apk
+          ls -lh release_out/BodycamMobile-v4.0.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BodycamMobile-v3-APK
-          path: release_out/BodycamMobile-v3.0.apk
+          name: BodycamMobile-v4-APK
+          path: release_out/BodycamMobile-v4.0.apk
           retention-days: 30

@@ -68,6 +68,8 @@ uniform float uEmissive;
 uniform float uNormalStrength;
 uniform float uFogDensity;
 uniform float uAlpha;
+uniform float uIsViewmodel;
+uniform float uBloodStain;
 
 out vec4 fragColor;
 
@@ -77,13 +79,13 @@ float distributionGGX(vec3 N, vec3 H, float roughness) {
     float NdotH = max(dot(N, H), 0.0);
     float NdotH2 = NdotH * NdotH;
     float denom = (NdotH2 * (a2 - 1.0) + 1.0);
-    return a2 / max(3.14159265 * denom * denom, 0.0001);
+    return a2 / max(3.14159265 * denom * denom, 0.0005);
 }
 
 float geometrySchlickGGX(float NdotV, float roughness) {
     float r = roughness + 1.0;
     float k = (r * r) / 8.0;
-    return NdotV / max(NdotV * (1.0 - k) + k, 0.0001);
+    return NdotV / max(NdotV * (1.0 - k) + k, 0.001);
 }
 
 float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
@@ -107,7 +109,9 @@ vec3 evalPBR(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float roughness
     float G = geometrySmith(N, V, L, roughness);
     vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
 
-    vec3 spec = (NDF * G * F) / max(4.0 * max(dot(N, V), 0.0) * NdotL, 0.001);
+    // Clamp specular energy to eliminate sparkling sub-pixel fireflies on close gunmetal
+    vec3 spec = (NDF * G * F) / max(4.0 * max(dot(N, V), 0.0) * NdotL, 0.02);
+    spec = min(spec, vec3(2.2));
     vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     return (kD * albedo / 3.14159265 + spec) * radiance * NdotL;
 }
@@ -115,11 +119,19 @@ vec3 evalPBR(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float roughness
 void main() {
     vec3 albedo = texture(uAlbedoMap, vTexCoord).rgb * uTint;
     float roughSample = texture(uRoughMap, vTexCoord).r;
-    float roughness = clamp(roughSample, 0.07, 0.96);
+    float roughness = clamp(roughSample, uIsViewmodel > 0.5 ? 0.24 : 0.08, 0.96);
 
     if (uEmissive > 0.5) {
         fragColor = vec4(albedo * uEmissive, uAlpha);
         return;
+    }
+
+    // Realistic gunshot blood soaking on injured/fallen soldier clothing & armor
+    if (uBloodStain > 0.02) {
+        float stainPattern = clamp(sin(vTexCoord.x * 11.0 + vWorldPos.y * 5.0) * cos(vTexCoord.y * 9.0 - vWorldPos.x * 4.0) * 0.5 + 0.5, 0.0, 1.0);
+        float mask = smoothstep(0.65 - uBloodStain * 0.58, 0.82 - uBloodStain * 0.45, stainPattern) * uBloodStain;
+        albedo = mix(albedo, vec3(0.07, 0.005, 0.006), clamp(mask * 0.88, 0.0, 0.88));
+        roughness = mix(roughness, 0.22, clamp(mask * 0.75, 0.0, 0.75));
     }
 
     vec3 Nbase = normalize(vNormal);
@@ -133,27 +145,31 @@ void main() {
 
     vec3 V = normalize(uCamPos - vWorldPos);
 
-    // Contact & architectural ambient occlusion scaled by Shadow Quality setting
     float ao = 1.0;
-    if (uShadowQuality >= 1) {
+    if (uShadowQuality >= 1 && uIsViewmodel < 0.5) {
         float heightAO = smoothstep(0.0, 0.48, vWorldPos.y) * 0.42 + 0.58;
         float ceilAO = (uCeilHeight > 0.5) ? (smoothstep(uCeilHeight, uCeilHeight - 0.90, vWorldPos.y) * 0.28 + 0.72) : 1.0;
         ao = heightAO * ceilAO;
         if (uShadowQuality >= 2) {
-            // Deepen corners & crevices based on surface micro-normal deviation
-            float crevice = clamp(mapN.z * 0.65 + 0.35, 0.55, 1.0);
+            float crevice = clamp(mapN.z * 0.65 + 0.35, 0.58, 1.0);
             ao *= crevice;
         }
     }
 
-    vec3 ambient = mix(uGroundColor, uSkyColor, N.y * 0.5 + 0.5) * albedo * ao * 1.15;
+    vec3 ambient = mix(uGroundColor, uSkyColor, N.y * 0.5 + 0.5) * albedo * ao * (uIsViewmodel > 0.5 ? 1.55 : 1.15);
 
-    if (uShadowQuality >= 1) {
+    if (uShadowQuality >= 1 && uIsViewmodel < 0.5) {
         float wetness = smoothstep(0.45, 0.10, roughness) * max(N.y, 0.0);
         vec3 R = reflect(-V, N);
         float skyMask = smoothstep(-0.1, 0.7, R.y);
         float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
         ambient += uSkyColor * wetness * (0.28 + 0.72 * fres) * (0.65 + 1.45 * skyMask);
+    }
+
+    // Soft rim sheen on viewmodel weapon from environment so silhouette reads crisply in dark rooms
+    if (uIsViewmodel > 0.5) {
+        float rim = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+        ambient += (uSkyColor * 1.4 + vec3(0.06, 0.07, 0.08)) * rim * (0.25 + 0.55 * uMetallic);
     }
 
     vec3 Lo = vec3(0.0);
@@ -164,37 +180,44 @@ void main() {
         float dist = length(toLight);
         vec3 L = toLight / max(dist, 0.001);
         float downSpot = smoothstep(-0.20, 0.65, -L.y);
-        float shadowFactor = (uShadowQuality >= 2) ? (0.45 + 0.55 * ao) : 1.0;
+        float shadowFactor = (uShadowQuality >= 2 && uIsViewmodel < 0.5) ? (0.45 + 0.55 * ao) : 1.0;
         float atten = (1.0 / (1.0 + 0.072 * dist + 0.020 * dist * dist)) * (0.35 + 0.65 * downSpot) * shadowFactor;
         Lo += evalPBR(N, V, L, uLightColor[i] * atten, albedo, roughness, uMetallic);
     }
 
+    // Tactical flashlight illuminates world (prevent close-range self-blinding glitter on own weapon!)
     if (uFlashEnabled > 0.5) {
-        vec3 toFlash = uFlashPos - vWorldPos;
-        float fDist = length(toFlash);
-        vec3 L = toFlash / max(fDist, 0.001);
-        float theta = dot(-L, normalize(uFlashDir));
-        float hotspot = smoothstep(0.86, 0.965, theta);
-        float spill = smoothstep(0.60, 0.90, theta) * 0.44;
-        float cone = clamp(hotspot + spill, 0.0, 1.25);
-        float atten = 1.0 / (1.0 + 0.062 * fDist + 0.016 * fDist * fDist);
-        vec3 flashColor = vec3(1.0, 0.97, 0.90) * 7.2 * cone * atten;
-        Lo += evalPBR(N, V, L, flashColor, albedo, roughness, uMetallic);
+        if (uIsViewmodel > 0.5) {
+            // Subtle realistic bounce fill light on weapon sides from flashlight spill
+            vec3 bounceL = normalize(uFlashDir * 0.4 + vec3(0.0, 0.85, 0.0));
+            Lo += evalPBR(N, V, bounceL, vec3(0.32, 0.31, 0.29), albedo, roughness, uMetallic);
+        } else {
+            vec3 toFlash = uFlashPos - vWorldPos;
+            float fDist = max(length(toFlash), 0.45);
+            vec3 L = toFlash / fDist;
+            float theta = dot(-L, normalize(uFlashDir));
+            float hotspot = smoothstep(0.86, 0.965, theta);
+            float spill = smoothstep(0.60, 0.90, theta) * 0.44;
+            float cone = clamp(hotspot + spill, 0.0, 1.25);
+            float atten = 1.0 / (1.0 + 0.062 * fDist + 0.016 * fDist * fDist);
+            vec3 flashColor = vec3(1.0, 0.97, 0.90) * 7.0 * cone * atten;
+            Lo += evalPBR(N, V, L, flashColor, albedo, roughness, uMetallic);
+        }
     }
 
     if (uMuzzleIntensity > 0.01) {
         vec3 toMuzzle = uMuzzlePos - vWorldPos;
-        float mDist = length(toMuzzle);
-        vec3 L = toMuzzle / max(mDist, 0.001);
-        float atten = 1.0 / (1.0 + 0.22 * mDist + 0.08 * mDist * mDist);
-        vec3 muzzleColor = vec3(1.0, 0.64, 0.25) * (9.5 * uMuzzleIntensity) * atten;
+        float mDist = max(length(toMuzzle), 0.55);
+        vec3 L = toMuzzle / mDist;
+        float atten = 1.0 / (1.0 + 0.24 * mDist + 0.09 * mDist * mDist);
+        vec3 muzzleColor = vec3(1.0, 0.64, 0.25) * ((uIsViewmodel > 0.5 ? 3.5 : 9.0) * uMuzzleIntensity) * atten;
         Lo += evalPBR(N, V, L, muzzleColor, albedo, roughness, uMetallic);
     }
 
     if (uEnemyFlashIntensity > 0.01) {
         vec3 toEFlash = uEnemyFlashPos - vWorldPos;
-        float eDist = length(toEFlash);
-        vec3 L = toEFlash / max(eDist, 0.001);
+        float eDist = max(length(toEFlash), 0.45);
+        vec3 L = toEFlash / eDist;
         float atten = 1.0 / (1.0 + 0.22 * eDist + 0.08 * eDist * eDist);
         vec3 eColor = vec3(1.0, 0.55, 0.20) * (8.0 * uEnemyFlashIntensity) * atten;
         Lo += evalPBR(N, V, L, eColor, albedo, roughness, uMetallic);
@@ -202,9 +225,11 @@ void main() {
 
     vec3 color = ambient + Lo;
 
-    float viewDist = length(uCamPos - vWorldPos);
-    float fogFactor = 1.0 - exp(-pow(viewDist * uFogDensity, 1.35));
-    color = mix(color, uFogColor, clamp(fogFactor, 0.0, 0.93));
+    if (uIsViewmodel < 0.5) {
+        float viewDist = length(uCamPos - vWorldPos);
+        float fogFactor = 1.0 - exp(-pow(viewDist * uFogDensity, 1.35));
+        color = mix(color, uFogColor, clamp(fogFactor, 0.0, 0.93));
+    }
 
     fragColor = vec4(color, uAlpha);
 }
@@ -255,40 +280,41 @@ out vec4 fragColor;
 void main() {
     vec4 samp = texture(uBloodTex, vUv);
     float mask = samp.a * uOpacity;
-    if (mask < 0.04) discard;
+    if (mask < 0.05) discard;
 
+    // Realistic dark venous-to-coagulated crimson (never bright cartoon red)
     float thickness = samp.r;
-    vec3 darkCore = vec3(0.065, 0.003, 0.004);
-    vec3 edgeRed = vec3(0.24, 0.012, 0.014);
-    vec3 albedo = mix(edgeRed, darkCore, thickness);
+    vec3 coagulated = vec3(0.032, 0.002, 0.0025);
+    vec3 thinEdge = vec3(0.135, 0.007, 0.008);
+    vec3 albedo = mix(thinEdge, coagulated, clamp(thickness * 1.15, 0.0, 1.0));
 
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCamPos - vWorldPos);
 
-    vec3 color = albedo * 0.65;
+    vec3 color = albedo * 0.55;
     vec3 upL = normalize(vec3(0.15, 1.0, 0.1));
     vec3 upH = normalize(V + upL);
-    float upSpec = pow(max(dot(N, upH), 0.0), 48.0) * 0.28 * uWetness;
-    color += vec3(0.35, 0.14, 0.14) * upSpec;
+    float upSpec = pow(max(dot(N, upH), 0.0), 64.0) * 0.24 * uWetness;
+    color += vec3(0.28, 0.12, 0.12) * upSpec;
 
     if (uFlashEnabled > 0.5) {
         vec3 toF = uFlashPos - vWorldPos;
-        float dist = length(toF);
-        vec3 L = toF / max(dist, 0.001);
+        float dist = max(length(toF), 0.45);
+        vec3 L = toF / dist;
         float theta = dot(-L, normalize(uFlashDir));
         float cone = clamp(smoothstep(0.62, 0.94, theta), 0.0, 1.0);
         float atten = 1.0 / (1.0 + 0.07 * dist + 0.02 * dist * dist);
         float NdotL = max(dot(N, L), 0.0);
         vec3 H = normalize(V + L);
-        float spec = pow(max(dot(N, H), 0.0), mix(24.0, 96.0, uWetness)) * (0.45 + 0.85 * uWetness);
-        color += (albedo * 3.8 * NdotL + vec3(0.95, 0.72, 0.72) * spec) * cone * atten;
+        float spec = pow(max(dot(N, H), 0.0), mix(32.0, 128.0, uWetness)) * (0.35 + 0.75 * uWetness);
+        color += (albedo * 2.1 * NdotL + vec3(0.85, 0.65, 0.65) * spec) * cone * atten;
     }
 
     float viewDist = length(uCamPos - vWorldPos);
     float fogFactor = 1.0 - exp(-pow(viewDist * uFogDensity, 1.35));
     color = mix(color, uFogColor, clamp(fogFactor, 0.0, 0.92));
 
-    fragColor = vec4(color, clamp(mask, 0.0, 0.95));
+    fragColor = vec4(color, clamp(mask, 0.0, 0.96));
 }
 """
 
@@ -308,23 +334,22 @@ void main() {
     vColor = aColor;
     vec4 clip = uViewProj * vec4(aPos, 1.0);
     gl_Position = clip;
-    float dist = max(0.35, length(uCamPos - aPos));
-    gl_PointSize = clamp((aSize * 260.0) / dist, 2.0, 60.0);
+    float dist = max(0.45, length(uCamPos - aPos));
+    gl_PointSize = clamp((aSize * 240.0) / dist, 2.0, 48.0);
 }
 """
 
     const val PARTICLE_FRAGMENT = """#version 300 es
 precision highp float;
 
+uniform sampler2D uParticleTex;
 in vec4 vColor;
 out vec4 fragColor;
 
 void main() {
-    vec2 p = gl_PointCoord - vec2(0.5);
-    float d2 = dot(p, p);
-    if (d2 > 0.25) discard;
-    float soft = smoothstep(0.25, 0.04, d2);
-    fragColor = vec4(vColor.rgb, vColor.a * soft);
+    float mask = texture(uParticleTex, gl_PointCoord).a;
+    if (mask < 0.04) discard;
+    fragColor = vec4(vColor.rgb, vColor.a * mask);
 }
 """
 
@@ -408,7 +433,6 @@ float lensDrop(vec2 uv, vec2 center, float radius) {
 }
 
 void main() {
-    // Fast path when Post-Processing is disabled in Settings
     if (uPostEnabled < 0.5) {
         vec3 raw = texture(uSceneTex, vUv).rgb * uExposure;
         raw = acesToneMap(raw);
@@ -429,7 +453,6 @@ void main() {
         return;
     }
 
-    // Brief digital signal tear during bodycam -> spectator switch
     if (uStaticGlitch > 0.01) {
         float row = floor(vUv.y * 36.0);
         float shift = (hash12(vec2(row, floor(uTime * 28.0))) - 0.5) * 0.10 * uStaticGlitch;
@@ -448,7 +471,7 @@ void main() {
         fUv += vec2(dropMask * 0.008, -dropMask * 0.011);
     }
 
-    vec2 ab = centered * r2 * (0.022 + uDamage * 0.016);
+    vec2 ab = centered * r2 * (0.020 + uDamage * 0.016);
     float r = texture(uSceneTex, clamp(fUv + ab, 0.001, 0.999)).r;
     float g = texture(uSceneTex, clamp(fUv, 0.001, 0.999)).g;
     float b = texture(uSceneTex, clamp(fUv - ab, 0.001, 0.999)).b;
@@ -466,16 +489,15 @@ void main() {
     if (uBlurAmount > 0.02) {
         col = mix(col, blur, clamp(uBlurAmount * 0.82, 0.0, 0.85));
     } else {
-        col += (col - blur) * 0.30;
+        col += (col - blur) * 0.26;
     }
 
-    vec3 bloom = max(blur - vec3(0.55), vec3(0.0)) * 0.42;
+    vec3 bloom = max(blur - vec3(0.58), vec3(0.0)) * 0.38;
     col += bloom;
 
     col *= uExposure;
     col = acesToneMap(col);
 
-    // Bodycam grading + dynamic wound/death desaturation
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
     float sat = clamp(0.80 - uDesaturate * 0.72, 0.08, 0.85);
     col = mix(vec3(luma), col, sat);
@@ -483,15 +505,13 @@ void main() {
     col = pow(max(col, vec3(0.0)), vec3(0.95));
 
     if (dropMask > 0.01) {
-        col = mix(col, vec3(0.22, 0.008, 0.01), dropMask * 0.78);
+        col = mix(col, vec3(0.18, 0.006, 0.008), dropMask * 0.78);
     }
 
-    // CMOS ISO sensor grain + digital static noise during feed switch
     float n = hash12(vUv * 950.0 + fract(uTime * 19.3) * 173.0) - 0.5;
-    float shadowNoise = mix(0.072, 0.020, clamp(luma * 1.8, 0.0, 1.0));
+    float shadowNoise = mix(0.068, 0.018, clamp(luma * 1.8, 0.0, 1.0));
     col += vec3(n * (shadowNoise + uStaticGlitch * 0.45));
 
-    // Lens vignette + stress/wound tunnel vision
     float vigInner = mix(0.18, 0.06, clamp(uStressVignette, 0.0, 1.0));
     float vigOuter = mix(0.78, 0.48, clamp(uStressVignette, 0.0, 1.0));
     float vig = smoothstep(vigOuter, vigInner, r2);
@@ -499,7 +519,7 @@ void main() {
 
     if (uDamage > 0.01) {
         float edgeMask = smoothstep(0.08, 0.45, r2);
-        col = mix(col, vec3(0.45, 0.015, 0.015), clamp(edgeMask * uDamage * 0.82, 0.0, 0.82));
+        col = mix(col, vec3(0.42, 0.012, 0.012), clamp(edgeMask * uDamage * 0.82, 0.0, 0.82));
     }
 
     float scan = sin(vUv.y * 720.0) * 0.007;
