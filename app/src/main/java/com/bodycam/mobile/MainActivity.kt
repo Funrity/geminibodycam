@@ -16,6 +16,7 @@ import android.widget.FrameLayout
 
 class MainActivity : Activity(), SensorEventListener {
 
+    private lateinit var settings: GameSettings
     private lateinit var glView: BodycamGLView
     private lateinit var hudView: HudOverlayView
     private lateinit var renderer: BodycamRenderer
@@ -30,10 +31,11 @@ class MainActivity : Activity(), SensorEventListener {
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        soundEngine = SoundEngine()
-        renderer = BodycamRenderer(soundEngine)
+        settings = GameSettings(this)
+        soundEngine = SoundEngine(settings)
+        renderer = BodycamRenderer(settings, soundEngine)
         glView = BodycamGLView(this, renderer)
-        hudView = HudOverlayView(this, renderer)
+        hudView = HudOverlayView(this, settings, renderer)
 
         val root = FrameLayout(this)
         root.addView(
@@ -58,6 +60,14 @@ class MainActivity : Activity(), SensorEventListener {
         gyroSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     }
 
+    @Suppress("DEPRECATION")
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (!hudView.handleBackPress()) {
+            super.onBackPressed()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         enableImmersiveFullscreen()
@@ -76,6 +86,7 @@ class MainActivity : Activity(), SensorEventListener {
         hudView.stopHudUpdates()
         glView.onPause()
         soundEngine.stop()
+        settings.save()
     }
 
     override fun onDestroy() {
@@ -92,16 +103,20 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type != Sensor.TYPE_GYROSCOPE) return
-        if (!renderer.gyroEnabled) {
+        if (!settings.gyroEnabled || renderer.gameMode != GameModeState.PLAYING) {
             lastGyroTimestampNs = event.timestamp
             return
         }
         if (lastGyroTimestampNs != 0L) {
             val dt = (event.timestamp - lastGyroTimestampNs) * 1e-9f
             if (dt in 0.0001f..0.1f) {
+                val sens = settings.gyroSensitivity
                 val gx = event.values[0]
                 val gy = event.values[1]
-                renderer.addGyroInput(yawDeltaRad = -gx * dt * 1.35f, pitchDeltaRad = gy * dt * 1.15f)
+                renderer.addGyroInput(
+                    yawDeltaRad = -gx * dt * 1.35f * sens,
+                    pitchDeltaRad = gy * dt * 1.15f * sens
+                )
             }
         }
         lastGyroTimestampNs = event.timestamp

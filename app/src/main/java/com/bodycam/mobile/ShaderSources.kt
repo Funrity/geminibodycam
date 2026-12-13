@@ -55,6 +55,7 @@ uniform float uEnemyFlashIntensity;
 uniform vec3 uLightPos[6];
 uniform vec3 uLightColor[6];
 uniform int uLightCount;
+uniform int uShadowQuality;
 
 uniform vec3 uSkyColor;
 uniform vec3 uGroundColor;
@@ -132,17 +133,28 @@ void main() {
 
     vec3 V = normalize(uCamPos - vWorldPos);
 
-    float heightAO = smoothstep(0.0, 0.42, vWorldPos.y) * 0.34 + 0.66;
-    float ceilAO = (uCeilHeight > 0.5) ? (smoothstep(uCeilHeight, uCeilHeight - 0.85, vWorldPos.y) * 0.24 + 0.76) : 1.0;
-    float ao = heightAO * ceilAO;
+    // Contact & architectural ambient occlusion scaled by Shadow Quality setting
+    float ao = 1.0;
+    if (uShadowQuality >= 1) {
+        float heightAO = smoothstep(0.0, 0.48, vWorldPos.y) * 0.42 + 0.58;
+        float ceilAO = (uCeilHeight > 0.5) ? (smoothstep(uCeilHeight, uCeilHeight - 0.90, vWorldPos.y) * 0.28 + 0.72) : 1.0;
+        ao = heightAO * ceilAO;
+        if (uShadowQuality >= 2) {
+            // Deepen corners & crevices based on surface micro-normal deviation
+            float crevice = clamp(mapN.z * 0.65 + 0.35, 0.55, 1.0);
+            ao *= crevice;
+        }
+    }
 
     vec3 ambient = mix(uGroundColor, uSkyColor, N.y * 0.5 + 0.5) * albedo * ao * 1.15;
 
-    float wetness = smoothstep(0.45, 0.10, roughness) * max(N.y, 0.0);
-    vec3 R = reflect(-V, N);
-    float skyMask = smoothstep(-0.1, 0.7, R.y);
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-    ambient += uSkyColor * wetness * (0.28 + 0.72 * fres) * (0.65 + 1.45 * skyMask);
+    if (uShadowQuality >= 1) {
+        float wetness = smoothstep(0.45, 0.10, roughness) * max(N.y, 0.0);
+        vec3 R = reflect(-V, N);
+        float skyMask = smoothstep(-0.1, 0.7, R.y);
+        float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+        ambient += uSkyColor * wetness * (0.28 + 0.72 * fres) * (0.65 + 1.45 * skyMask);
+    }
 
     vec3 Lo = vec3(0.0);
 
@@ -152,7 +164,8 @@ void main() {
         float dist = length(toLight);
         vec3 L = toLight / max(dist, 0.001);
         float downSpot = smoothstep(-0.20, 0.65, -L.y);
-        float atten = (1.0 / (1.0 + 0.075 * dist + 0.022 * dist * dist)) * (0.35 + 0.65 * downSpot);
+        float shadowFactor = (uShadowQuality >= 2) ? (0.45 + 0.55 * ao) : 1.0;
+        float atten = (1.0 / (1.0 + 0.072 * dist + 0.020 * dist * dist)) * (0.35 + 0.65 * downSpot) * shadowFactor;
         Lo += evalPBR(N, V, L, uLightColor[i] * atten, albedo, roughness, uMetallic);
     }
 
@@ -164,8 +177,8 @@ void main() {
         float hotspot = smoothstep(0.86, 0.965, theta);
         float spill = smoothstep(0.60, 0.90, theta) * 0.44;
         float cone = clamp(hotspot + spill, 0.0, 1.25);
-        float atten = 1.0 / (1.0 + 0.065 * fDist + 0.017 * fDist * fDist);
-        vec3 flashColor = vec3(1.0, 0.97, 0.90) * 7.0 * cone * atten;
+        float atten = 1.0 / (1.0 + 0.062 * fDist + 0.016 * fDist * fDist);
+        vec3 flashColor = vec3(1.0, 0.97, 0.90) * 7.2 * cone * atten;
         Lo += evalPBR(N, V, L, flashColor, albedo, roughness, uMetallic);
     }
 
@@ -244,7 +257,6 @@ void main() {
     float mask = samp.a * uOpacity;
     if (mask < 0.04) discard;
 
-    // Deep arterial-to-venous dark crimson gradient (thicker center = darker)
     float thickness = samp.r;
     vec3 darkCore = vec3(0.065, 0.003, 0.004);
     vec3 edgeRed = vec3(0.24, 0.012, 0.014);
@@ -253,14 +265,12 @@ void main() {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCamPos - vWorldPos);
 
-    // Subtle overhead ambient + specular liquid sheen
     vec3 color = albedo * 0.65;
     vec3 upL = normalize(vec3(0.15, 1.0, 0.1));
     vec3 upH = normalize(V + upL);
     float upSpec = pow(max(dot(N, upH), 0.0), 48.0) * 0.28 * uWetness;
     color += vec3(0.35, 0.14, 0.14) * upSpec;
 
-    // Crisp glossy specular glint from weapon flashlight on fresh blood!
     if (uFlashEnabled > 0.5) {
         vec3 toF = uFlashPos - vWorldPos;
         float dist = length(toF);
@@ -299,7 +309,7 @@ void main() {
     vec4 clip = uViewProj * vec4(aPos, 1.0);
     gl_Position = clip;
     float dist = max(0.35, length(uCamPos - aPos));
-    gl_PointSize = clamp((aSize * 260.0) / dist, 2.0, 56.0);
+    gl_PointSize = clamp((aSize * 260.0) / dist, 2.0, 60.0);
 }
 """
 
@@ -367,6 +377,12 @@ uniform float uExposure;
 uniform float uDamage;
 uniform float uLensBlood;
 uniform float uDistortion;
+uniform float uPostEnabled;
+uniform float uBlurAmount;
+uniform float uDesaturate;
+uniform float uStressVignette;
+uniform float uStaticGlitch;
+uniform float uFadeBlack;
 uniform vec2 uTexelSize;
 
 out vec4 fragColor;
@@ -388,11 +404,21 @@ float hash12(vec2 p) {
 
 float lensDrop(vec2 uv, vec2 center, float radius) {
     vec2 d = (uv - center) * vec2(1.75, 1.0);
-    float dist = length(d);
-    return smoothstep(radius, radius * 0.35, dist);
+    return smoothstep(radius, radius * 0.35, length(d));
 }
 
 void main() {
+    // Fast path when Post-Processing is disabled in Settings
+    if (uPostEnabled < 0.5) {
+        vec3 raw = texture(uSceneTex, vUv).rgb * uExposure;
+        raw = acesToneMap(raw);
+        float luma = dot(raw, vec3(0.299, 0.587, 0.114));
+        raw = mix(raw, vec3(luma), clamp(uDesaturate, 0.0, 0.92));
+        raw *= (1.0 - clamp(uFadeBlack, 0.0, 1.0));
+        fragColor = vec4(raw, 1.0);
+        return;
+    }
+
     vec2 centered = vUv - 0.5;
     float r2 = dot(centered, centered);
     float barrel = 1.0 + uDistortion * r2 + (uDistortion * 0.35) * r2 * r2;
@@ -403,7 +429,13 @@ void main() {
         return;
     }
 
-    // Subtle refraction from blood droplets stuck on the bodycam glass
+    // Brief digital signal tear during bodycam -> spectator switch
+    if (uStaticGlitch > 0.01) {
+        float row = floor(vUv.y * 36.0);
+        float shift = (hash12(vec2(row, floor(uTime * 28.0))) - 0.5) * 0.10 * uStaticGlitch;
+        fUv.x = clamp(fUv.x + shift, 0.001, 0.999);
+    }
+
     float dropMask = 0.0;
     if (uLensBlood > 0.02) {
         dropMask += lensDrop(vUv, vec2(0.18, 0.78), 0.065) * 0.85;
@@ -416,50 +448,63 @@ void main() {
         fUv += vec2(dropMask * 0.008, -dropMask * 0.011);
     }
 
-    vec2 ab = centered * r2 * 0.022;
+    vec2 ab = centered * r2 * (0.022 + uDamage * 0.016);
     float r = texture(uSceneTex, clamp(fUv + ab, 0.001, 0.999)).r;
     float g = texture(uSceneTex, clamp(fUv, 0.001, 0.999)).g;
     float b = texture(uSceneTex, clamp(fUv - ab, 0.001, 0.999)).b;
     vec3 col = vec3(r, g, b);
 
+    float blurStep = 1.0 + uBlurAmount * 5.0;
+    vec2 stepUv = uTexelSize * blurStep;
     vec3 blur = (
-        texture(uSceneTex, clamp(fUv + vec2(uTexelSize.x, 0.0), 0.001, 0.999)).rgb +
-        texture(uSceneTex, clamp(fUv - vec2(uTexelSize.x, 0.0), 0.001, 0.999)).rgb +
-        texture(uSceneTex, clamp(fUv + vec2(0.0, uTexelSize.y), 0.001, 0.999)).rgb +
-        texture(uSceneTex, clamp(fUv - vec2(0.0, uTexelSize.y), 0.001, 0.999)).rgb
+        texture(uSceneTex, clamp(fUv + vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb +
+        texture(uSceneTex, clamp(fUv - vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb +
+        texture(uSceneTex, clamp(fUv + vec2(0.0, stepUv.y), 0.001, 0.999)).rgb +
+        texture(uSceneTex, clamp(fUv - vec2(0.0, stepUv.y), 0.001, 0.999)).rgb
     ) * 0.25;
-    col += (col - blur) * 0.32;
 
-    vec3 bloom = max(blur - vec3(0.55), vec3(0.0)) * 0.45;
+    if (uBlurAmount > 0.02) {
+        col = mix(col, blur, clamp(uBlurAmount * 0.82, 0.0, 0.85));
+    } else {
+        col += (col - blur) * 0.30;
+    }
+
+    vec3 bloom = max(blur - vec3(0.55), vec3(0.0)) * 0.42;
     col += bloom;
 
     col *= uExposure;
     col = acesToneMap(col);
 
+    // Bodycam grading + dynamic wound/death desaturation
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    col = mix(vec3(luma), col, 0.80);
+    float sat = clamp(0.80 - uDesaturate * 0.72, 0.08, 0.85);
+    col = mix(vec3(luma), col, sat);
     col *= vec3(0.96, 1.01, 1.03);
     col = pow(max(col, vec3(0.0)), vec3(0.95));
 
-    // Apply dark wet crimson tint on lens droplets
     if (dropMask > 0.01) {
         col = mix(col, vec3(0.22, 0.008, 0.01), dropMask * 0.78);
     }
 
+    // CMOS ISO sensor grain + digital static noise during feed switch
     float n = hash12(vUv * 950.0 + fract(uTime * 19.3) * 173.0) - 0.5;
     float shadowNoise = mix(0.072, 0.020, clamp(luma * 1.8, 0.0, 1.0));
-    col += vec3(n * shadowNoise);
+    col += vec3(n * (shadowNoise + uStaticGlitch * 0.45));
 
-    float vig = smoothstep(0.78, 0.18, r2);
-    col *= mix(0.42, 1.0, vig);
+    // Lens vignette + stress/wound tunnel vision
+    float vigInner = mix(0.18, 0.06, clamp(uStressVignette, 0.0, 1.0));
+    float vigOuter = mix(0.78, 0.48, clamp(uStressVignette, 0.0, 1.0));
+    float vig = smoothstep(vigOuter, vigInner, r2);
+    col *= mix(0.36 - uStressVignette * 0.22, 1.0, vig);
 
     if (uDamage > 0.01) {
         float edgeMask = smoothstep(0.08, 0.45, r2);
-        col = mix(col, vec3(0.45, 0.015, 0.015), clamp(edgeMask * uDamage * 0.85, 0.0, 0.85));
+        col = mix(col, vec3(0.45, 0.015, 0.015), clamp(edgeMask * uDamage * 0.82, 0.0, 0.82));
     }
 
     float scan = sin(vUv.y * 720.0) * 0.007;
     col -= scan;
+    col *= (1.0 - clamp(uFadeBlack, 0.0, 1.0));
 
     fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

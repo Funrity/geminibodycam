@@ -16,15 +16,19 @@ data class MaterialTextures(
     val albedoTex: Int,
     val normalTex: Int,
     val roughTex: Int
-)
+) {
+    fun release() {
+        GLES30.glDeleteTextures(3, intArrayOf(albedoTex, normalTex, roughTex), 0)
+    }
+}
 
 object ProceduralTextures {
 
-    private const val TEX_SIZE = 256
+    @Volatile var texSize: Int = 256
 
     fun createConcreteWall(): MaterialTextures = generateMaterial { x, y ->
-        val u = x / TEX_SIZE.toFloat()
-        val v = y / TEX_SIZE.toFloat()
+        val u = x / texSize.toFloat()
+        val v = y / texSize.toFloat()
 
         val coarse = fbm(u * 6f, v * 6f, 11)
         val medium = fbm(u * 18f, v * 18f, 37)
@@ -50,8 +54,8 @@ object ProceduralTextures {
     }
 
     fun createWetFloor(): MaterialTextures = generateMaterial { x, y ->
-        val u = x / TEX_SIZE.toFloat()
-        val v = y / TEX_SIZE.toFloat()
+        val u = x / texSize.toFloat()
+        val v = y / texSize.toFloat()
 
         val macro = fbm(u * 5f, v * 5f, 53)
         val grit = fbm(u * 24f, v * 24f, 79)
@@ -70,8 +74,8 @@ object ProceduralTextures {
     }
 
     fun createWetAsphalt(): MaterialTextures = generateMaterial { x, y ->
-        val u = x / TEX_SIZE.toFloat()
-        val v = y / TEX_SIZE.toFloat()
+        val u = x / texSize.toFloat()
+        val v = y / texSize.toFloat()
 
         val macro = fbm(u * 4.5f, v * 4.5f, 401)
         val agg = valueNoise(u * 96f, v * 96f, 433)
@@ -88,8 +92,8 @@ object ProceduralTextures {
     }
 
     fun createSubwayTile(): MaterialTextures = generateMaterial { x, y ->
-        val u = x / TEX_SIZE.toFloat()
-        val v = y / TEX_SIZE.toFloat()
+        val u = x / texSize.toFloat()
+        val v = y / texSize.toFloat()
 
         val grime = fbm(u * 7f, v * 7f, 503)
         val stain = fbm(u * 18f, v * 4f, 521)
@@ -114,8 +118,8 @@ object ProceduralTextures {
     }
 
     fun createOfficePlaster(): MaterialTextures = generateMaterial { x, y ->
-        val u = x / TEX_SIZE.toFloat()
-        val v = y / TEX_SIZE.toFloat()
+        val u = x / texSize.toFloat()
+        val v = y / texSize.toFloat()
 
         val wear = fbm(u * 8f, v * 8f, 601)
         val fine = valueNoise(u * 64f, v * 64f, 619)
@@ -139,8 +143,8 @@ object ProceduralTextures {
     }
 
     fun createRustedMetal(): MaterialTextures = generateMaterial { x, y ->
-        val u = x / TEX_SIZE.toFloat()
-        val v = y / TEX_SIZE.toFloat()
+        val u = x / texSize.toFloat()
+        val v = y / texSize.toFloat()
 
         val rib = 0.5f + 0.5f * sin(u * 6.2831853f * 10.0f)
         val wear = fbm(u * 8f, v * 8f, 163)
@@ -165,8 +169,8 @@ object ProceduralTextures {
     }
 
     fun createGunmetal(): MaterialTextures = generateMaterial { x, y ->
-        val u = x / TEX_SIZE.toFloat()
-        val v = y / TEX_SIZE.toFloat()
+        val u = x / texSize.toFloat()
+        val v = y / texSize.toFloat()
 
         val brushed = valueNoise(u * 90f, v * 12f, 241)
         val stipple = valueNoise(u * 64f, v * 64f, 283)
@@ -182,16 +186,16 @@ object ProceduralTextures {
     }
 
     fun createPolymer(): MaterialTextures = generateMaterial { x, y ->
-        val u = x / TEX_SIZE.toFloat()
-        val v = y / TEX_SIZE.toFloat()
+        val u = x / texSize.toFloat()
+        val v = y / texSize.toFloat()
         val grain = valueNoise(u * 96f, v * 96f, 701)
         val base = 0.075f + grain * 0.03f
         Sample(base, base * 0.98f, base * 0.94f, 0.45f + grain * 0.25f, 0.68f + grain * 0.14f)
     }
 
     fun createTacticalCloth(): MaterialTextures = generateMaterial { x, y ->
-        val u = x / TEX_SIZE.toFloat()
-        val v = y / TEX_SIZE.toFloat()
+        val u = x / texSize.toFloat()
+        val v = y / texSize.toFloat()
 
         val camo1 = fbm(u * 6f, v * 6f, 311)
         val camo2 = fbm(u * 13f + 2.3f, v * 13f + 1.1f, 337)
@@ -217,8 +221,8 @@ object ProceduralTextures {
     }
 
     fun createTacticalGear(): MaterialTextures = generateMaterial { x, y ->
-        val u = x / TEX_SIZE.toFloat()
-        val v = y / TEX_SIZE.toFloat()
+        val u = x / texSize.toFloat()
+        val v = y / texSize.toFloat()
         val nylon = valueNoise(u * 80f, v * 80f, 359)
         val molle = if ((y % 24) < 5) 0.84f else 1.0f
         // Coyote/dark-ranger cordura vest & helmet
@@ -313,14 +317,14 @@ object ProceduralTextures {
     )
 
     private fun generateMaterial(sampler: (Int, Int) -> Sample): MaterialTextures {
-        val count = TEX_SIZE * TEX_SIZE
+        val count = texSize * texSize
         val albedoBytes = ByteArray(count * 4)
         val roughBytes = ByteArray(count * 4)
         val heights = FloatArray(count)
 
-        for (y in 0 until TEX_SIZE) {
-            for (x in 0 until TEX_SIZE) {
-                val idx = y * TEX_SIZE + x
+        for (y in 0 until texSize) {
+            for (x in 0 until texSize) {
+                val idx = y * texSize + x
                 val s = sampler(x, y)
                 heights[idx] = s.height
 
@@ -340,21 +344,21 @@ object ProceduralTextures {
 
         val normalBytes = ByteArray(count * 4)
         val strength = 3.2f
-        for (y in 0 until TEX_SIZE) {
-            val ym = (y - 1 + TEX_SIZE) % TEX_SIZE
-            val yp = (y + 1) % TEX_SIZE
-            for (x in 0 until TEX_SIZE) {
-                val xm = (x - 1 + TEX_SIZE) % TEX_SIZE
-                val xp = (x + 1) % TEX_SIZE
+        for (y in 0 until texSize) {
+            val ym = (y - 1 + texSize) % texSize
+            val yp = (y + 1) % texSize
+            for (x in 0 until texSize) {
+                val xm = (x - 1 + texSize) % texSize
+                val xp = (x + 1) % texSize
 
-                val tl = heights[ym * TEX_SIZE + xm]
-                val t = heights[ym * TEX_SIZE + x]
-                val tr = heights[ym * TEX_SIZE + xp]
-                val l = heights[y * TEX_SIZE + xm]
-                val r = heights[y * TEX_SIZE + xp]
-                val bl = heights[yp * TEX_SIZE + xm]
-                val b = heights[yp * TEX_SIZE + x]
-                val br = heights[yp * TEX_SIZE + xp]
+                val tl = heights[ym * texSize + xm]
+                val t = heights[ym * texSize + x]
+                val tr = heights[ym * texSize + xp]
+                val l = heights[y * texSize + xm]
+                val r = heights[y * texSize + xp]
+                val bl = heights[yp * texSize + xm]
+                val b = heights[yp * texSize + x]
+                val br = heights[yp * texSize + xp]
 
                 val dx = (tr + 2f * r + br) - (tl + 2f * l + bl)
                 val dy = (bl + 2f * b + br) - (tl + 2f * t + tr)
@@ -367,7 +371,7 @@ object ProceduralTextures {
                 ny *= invLen
                 nz *= invLen
 
-                val o = (y * TEX_SIZE + x) * 4
+                val o = (y * texSize + x) * 4
                 normalBytes[o] = toByte(nx * 0.5f + 0.5f)
                 normalBytes[o + 1] = toByte(ny * 0.5f + 0.5f)
                 normalBytes[o + 2] = toByte(nz * 0.5f + 0.5f)
@@ -396,7 +400,7 @@ object ProceduralTextures {
         buf.put(rgba)
         buf.position(0)
         GLES30.glTexImage2D(
-            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, TEX_SIZE, TEX_SIZE, 0,
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, texSize, texSize, 0,
             GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf
         )
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)

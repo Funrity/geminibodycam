@@ -12,32 +12,25 @@ object GunSynth {
         val boomHz: Float,
         val boomDrop: Float,
         val boomDecay: Float,
-        val bodyHz: Float,
         val blastDecay: Float,
         val crackAmt: Float,
         val actionAmt: Float,
         val rumble: Float
     )
 
-    val RIFLE_556 = Profile(
-        boomHz = 148f, boomDrop = 16f, boomDecay = 22f,
-        bodyHz = 360f, blastDecay = 36f, crackAmt = 1.25f,
-        actionAmt = 0.42f, rumble = 0.65f
-    )
+    val RIFLE_556 = Profile(148f, 16f, 22f, 36f, 1.25f, 0.42f, 0.65f)
+    val RIFLE_762 = Profile(112f, 13f, 16f, 28f, 1.05f, 0.35f, 0.85f)
 
-    val RIFLE_762 = Profile(
-        boomHz = 112f, boomDrop = 13f, boomDecay = 16f,
-        bodyHz = 270f, blastDecay = 28f, crackAmt = 1.05f,
-        actionAmt = 0.35f, rumble = 0.85f
-    )
-
-    fun playerShot(profile: Profile, seedOffset: Int): FloatArray {
-        val rnd = Random(101 + seedOffset * 37)
-        val len = (SR * 0.56f).toInt()
+    fun playerShot(profile: Profile, outdoor: Boolean, seedOffset: Int): FloatArray {
+        val rnd = Random(101 + seedOffset * 37 + if (outdoor) 500 else 0)
+        val dur = if (outdoor) 0.44f else 0.62f
+        val len = (SR * dur).toInt()
         val out = FloatArray(len)
         var lp = 0f
         var hp = 0f
         var prevN = 0f
+        val tailDecay = if (outdoor) 9.8f else 5.2f
+        val tailGain = if (outdoor) profile.rumble * 0.42f else profile.rumble * 1.15f
 
         for (i in 0 until len) {
             val t = i / SR.toFloat()
@@ -45,21 +38,19 @@ object GunSynth {
             hp = n - prevN + hp * 0.72f
             prevN = n
 
-            // 1. Supersonic muzzle crack transient
             val crack = hp * exp(-t * 68f) * profile.crackAmt
-            // 2. Gas expansion blast
             val blast = n * exp(-t * profile.blastDecay) * 0.92f
-            // 3. Chest-punching chamber boom with pitch drop
             val f = profile.boomHz * exp(-t * profile.boomDrop) + 38f
             val boom = sin(2.0 * Math.PI * f * t).toFloat() * exp(-t * profile.boomDecay) * 0.95f
-            // 4. Mechanical bolt carrier cycle click at t ~ 0.032s
             val action = if (t in 0.028f..0.075f) {
                 val dt = t - 0.028f
                 (sin(2.0 * Math.PI * 1850.0 * dt).toFloat() * 0.4f + hp * 0.6f) * exp(-dt * 75f) * profile.actionAmt
             } else 0f
-            // 5. Concrete warehouse early reflections & reverb tail
-            lp = lp * 0.80f + n * 0.20f
-            val tail = lp * exp(-t * 5.8f) * profile.rumble
+
+            lp = lp * (if (outdoor) 0.74f else 0.82f) + n * (if (outdoor) 0.26f else 0.18f)
+            // Indoor concrete slapback echo at ~0.095s
+            val slap = if (!outdoor && t > 0.085f) lp * exp(-(t - 0.085f) * 14f) * 0.36f else 0f
+            val tail = lp * exp(-t * tailDecay) * tailGain + slap
 
             out[i] = micSaturate(crack + blast + boom + action + tail)
         }
@@ -101,19 +92,91 @@ object GunSynth {
         return fadeTail(out)
     }
 
-    fun footstep(seedOffset: Int): FloatArray {
-        val rnd = Random(701 + seedOffset * 23)
-        val len = (SR * 0.12f).toInt()
+    fun footstep(surface: SurfaceType, seedOffset: Int): FloatArray {
+        val rnd = Random(701 + seedOffset * 23 + surface.ordinal * 131)
+        val len = (SR * 0.13f).toInt()
         val out = FloatArray(len)
         var lp = 0f
-        val thudHz = 72f + rnd.nextFloat() * 18f
         for (i in 0 until len) {
             val t = i / SR.toFloat()
             val n = rnd.nextFloat() * 2f - 1f
-            lp = lp * 0.83f + n * 0.17f
-            val thud = sin(2.0 * Math.PI * thudHz * t).toFloat() * exp(-t * 36f) * 0.62f
-            val grit = lp * exp(-t * 25f) * 0.72f
-            out[i] = thud + grit
+            lp = lp * 0.82f + n * 0.18f
+            out[i] = when (surface) {
+                SurfaceType.METAL -> {
+                    val clang = (sin(2.0 * Math.PI * 310.0 * t) * 0.45 + sin(2.0 * Math.PI * 580.0 * t) * 0.3).toFloat() * exp(-t * 28f)
+                    val thud = sin(2.0 * Math.PI * 115.0 * t).toFloat() * exp(-t * 32f) * 0.55f
+                    (clang + thud + lp * exp(-t * 34f) * 0.4f)
+                }
+                SurfaceType.ASPHALT -> {
+                    // Wet crunchy gravel & puddle splash
+                    val splash = n * exp(-t * 24f) * 0.65f
+                    val thud = sin(2.0 * Math.PI * 76.0 * t).toFloat() * exp(-t * 40f) * 0.52f
+                    splash + thud
+                }
+                SurfaceType.OFFICE -> {
+                    // Hollow indoor floorboard/tile tap
+                    val tap = sin(2.0 * Math.PI * 165.0 * t).toFloat() * exp(-t * 48f) * 0.65f
+                    tap + lp * exp(-t * 32f) * 0.45f
+                }
+                SurfaceType.CONCRETE -> {
+                    val thud = sin(2.0 * Math.PI * (74.0 + rnd.nextFloat() * 14.0) * t).toFloat() * exp(-t * 36f) * 0.62f
+                    thud + lp * exp(-t * 26f) * 0.68f
+                }
+            }
+        }
+        return fadeTail(out)
+    }
+
+    fun glassShatter(): FloatArray {
+        val rnd = Random(2027)
+        val len = (SR * 0.46f).toInt()
+        val out = FloatArray(len)
+        var hp = 0f
+        var prev = 0f
+        for (i in 0 until len) {
+            val t = i / SR.toFloat()
+            val n = rnd.nextFloat() * 2f - 1f
+            hp = n - prev + hp * 0.62f
+            prev = n
+            val burst = hp * exp(-t * 16f) * 0.85f
+            val tinkle = (
+                sin(2.0 * Math.PI * 3400.0 * t) * exp(-t * 11f) +
+                    sin(2.0 * Math.PI * 5250.0 * t) * exp(-t * 14f) +
+                    sin(2.0 * Math.PI * 7100.0 * t) * exp(-t * 18f)
+                ).toFloat() * 0.25f
+            val fall = if (t > 0.14f) hp * exp(-(t - 0.14f) * 12f) * 0.42f else 0f
+            out[i] = micSaturate(burst + tinkle + fall)
+        }
+        return fadeTail(out)
+    }
+
+    fun doorSlide(): FloatArray {
+        val rnd = Random(2113)
+        val len = (SR * 0.55f).toInt()
+        val out = FloatArray(len)
+        var lp = 0f
+        for (i in 0 until len) {
+            val t = i / SR.toFloat()
+            val n = rnd.nextFloat() * 2f - 1f
+            lp = lp * 0.88f + n * 0.12f
+            val env = sin(Math.PI * (i.toDouble() / len)).toFloat()
+            val scrape = (lp * 0.6f + sin(2.0 * Math.PI * (140.0 + t * 45.0) * t).toFloat() * 0.3f) * env * 0.65f
+            val latch = if (t < 0.05f) n * exp(-t * 95f) * 0.7f else 0f
+            out[i] = scrape + latch
+        }
+        return fadeTail(out)
+    }
+
+    fun magCheckClick(): FloatArray {
+        val rnd = Random(2207)
+        val len = (SR * 0.18f).toInt()
+        val out = FloatArray(len)
+        for (i in 0 until len) {
+            val t = i / SR.toFloat()
+            val n = rnd.nextFloat() * 2f - 1f
+            val c1 = if (t < 0.045f) (n * 0.5f + sin(2.0 * Math.PI * 960.0 * t).toFloat() * 0.3f) * exp(-t * 80f) * 0.5f else 0f
+            val c2 = if (t > 0.10f) n * exp(-(t - 0.10f) * 90f) * 0.4f else 0f
+            out[i] = c1 + c2
         }
         return fadeTail(out)
     }
@@ -225,23 +288,30 @@ object GunSynth {
         return fadeTail(out)
     }
 
-    fun reload(): FloatArray {
-        val rnd = Random(1721)
-        val len = (SR * 0.62f).toInt()
+    fun reload(stressed: Boolean): FloatArray {
+        val rnd = Random(if (stressed) 1777 else 1721)
+        val dur = if (stressed) 0.82f else 0.62f
+        val len = (SR * dur).toInt()
         val out = FloatArray(len)
         for (i in 0 until len) {
             val t = i / SR.toFloat()
             val n = rnd.nextFloat() * 2f - 1f
             val magOut = if (t < 0.08f) n * exp(-t * 58f) * 0.55f else 0f
-            val magIn = if (t in 0.24f..0.34f) {
-                val dt = t - 0.24f
+            // Fumble scrape if stressed before magazine locks
+            val fumble = if (stressed && t in 0.22f..0.38f) {
+                n * exp(-(t - 0.22f) * 32f) * 0.42f
+            } else 0f
+            val tIn = if (stressed) 0.42f else 0.24f
+            val magIn = if (t in tIn..(tIn + 0.10f)) {
+                val dt = t - tIn
                 (n * 0.5f + sin(2.0 * Math.PI * 820.0 * dt).toFloat() * 0.3f) * exp(-dt * 50f) * 0.65f
             } else 0f
-            val bolt = if (t in 0.42f..0.56f) {
-                val dt = t - 0.42f
+            val tBolt = if (stressed) 0.62f else 0.42f
+            val bolt = if (t in tBolt..(tBolt + 0.14f)) {
+                val dt = t - tBolt
                 (n * 0.55f + sin(2.0 * Math.PI * 1550.0 * dt).toFloat() * 0.35f) * exp(-dt * 42f) * 0.72f
             } else 0f
-            out[i] = magOut + magIn + bolt
+            out[i] = magOut + fumble + magIn + bolt
         }
         return fadeTail(out)
     }
